@@ -39,7 +39,7 @@
 本项目无需安装 Node.js、无需启动本地服务器，**克隆或下载后双击即可使用**：
 
 ```bash
-git clone git@github.com:NIKOUDAYOU/408-review-website.git
+git clone git@github.com:NIKOUDAYOU/408-review-hub.git
 ```
 
 1. 使用现代浏览器（推荐 **Chrome / Edge**）直接打开 [`408_v4.html`](./408_v4.html)。
