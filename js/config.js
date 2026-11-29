@@ -163,4 +163,6 @@ let pageState = {
 let paperDraftErrors = []; // 套卷弹窗中正在编辑的错误题草稿
 let autoSyncEnabled = true;
 let fontPreset = 'claude-kai'; // 默认 Claude 风格书卷楷体：claude-kai | claude-serif | sans
+let fontScale = 1.0;           // 全局字号缩放倍率：0.85 ~ 1.25（默认 1.0 = 100%）
+let fontWeight = 350;          // 全局字重档位：300 | 350 | 400 | 500 | 600（默认 350 偏细）
 let confirmResolver = null;

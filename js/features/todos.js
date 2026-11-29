@@ -9,7 +9,24 @@ function toggleTodoDateSort() {
   document.getElementById('todo-sort-btn').textContent = todoDateSortOrder === 'desc'
     ? '📅 按日期降序（最新在前）↓'
     : '📅 按日期升序（最早在前）↑';
-  renderTodos();
+  renderTodos(null, { skipStats: true });
+}
+
+
+function onTodoFilterChange() {
+  renderTodos(null, { skipStats: true });
+}
+
+
+function onTodoSearchInput(delay = 160) {
+  if (typeof isSearchComposing !== 'undefined' && isSearchComposing) return;
+  const timers = typeof searchDebounceTimers !== 'undefined' ? searchDebounceTimers : null;
+  if (timers) {
+    clearTimeout(timers.todos);
+    timers.todos = setTimeout(() => renderTodos(null, { skipStats: true }), delay);
+  } else {
+    renderTodos(null, { skipStats: true });
+  }
 }
 
 
@@ -19,7 +36,7 @@ function clearTodoFilters() {
   document.getElementById('filter-todo-cat').value = '';
   document.getElementById('filter-todo-date').value = '';
   document.getElementById('search-todo').value = '';
-  renderTodos();
+  renderTodos(null, { skipStats: true });
 }
 
 
@@ -33,9 +50,12 @@ async function quickAddTodo() {
     return;
   }
 
+  const dateStr = slashToIso(document.getElementById('quick-todo-date').value || todayISO());
   appData.todos.push({
     id: genId('todo'),
-    dateStr: document.getElementById('quick-todo-date').value || todayISO(),
+    dateStr,
+    firstDateStr: dateStr,
+    postponeCount: 0,
     title,
     category: document.getElementById('quick-todo-cat').value,
     priority: document.getElementById('quick-todo-priority').value,
@@ -46,6 +66,7 @@ async function quickAddTodo() {
 
   titleEl.value = '';
   document.getElementById('quick-todo-note').value = '';
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('todos');
   await persistModule('todos', true);
   renderTodos();
   showToast('已添加待办事项', 'success');
@@ -57,20 +78,48 @@ async function toggleTodoComplete(id) {
   const todo = appData.todos.find(t => t.id === id);
   if (!todo) return;
   todo.completed = !todo.completed;
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('todos');
   await persistModule('todos', true);
   renderTodos(id);
 }
 
 
-// 顺延待办：在自身日期上加一天
+const TODO_PRIORITY_ORDER = ['低', '中', '高'];
+
+// 顺延待办时将优先级提升一档（低 → 中 → 高）
+function elevateTodoPriority(priority) {
+  const idx = TODO_PRIORITY_ORDER.indexOf(priority);
+  if (idx < 0) return '高';
+  return TODO_PRIORITY_ORDER[Math.min(TODO_PRIORITY_ORDER.length - 1, idx + 1)];
+}
+
+// 将 ISO 日期格式化为“几月几日”（跨年时附带年份）
+function formatTodoMonthDay(isoStr, refIsoStr = '') {
+  const iso = slashToIso(isoStr);
+  const [y, m, d] = iso.split('-').map(Number);
+  const refYear = refIsoStr ? Number(slashToIso(refIsoStr).split('-')[0]) : y;
+  return y !== refYear ? `${y}年${m}月${d}日` : `${m}月${d}日`;
+}
+
+// 顺延待办：自身日期加一天，记录原始日期与延期次数，并自动提升优先级
 async function postponeTodoToTomorrow(id) {
   const todo = appData.todos.find(t => t.id === id);
   if (!todo) return;
+  const curIso = slashToIso(todo.dateStr || todayISO());
+  if (!todo.firstDateStr) todo.firstDateStr = curIso;
   // 直接在待办自身日期上加一天：22 号没完成顺延到 23 号，而不是今天(23)的明天
-  todo.dateStr = addDaysISO(todo.dateStr, 1);
+  todo.dateStr = addDaysISO(curIso, 1);
+  const nextCount = Math.max(0, parseInt(todo.postponeCount, 10) || 0) + 1;
+  todo.postponeCount = nextCount;
+  const prevPriority = todo.priority || '中';
+  const nextPriority = elevateTodoPriority(prevPriority);
+  const upgraded = nextPriority !== prevPriority;
+  todo.priority = nextPriority;
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('todos');
   await persistModule('todos', true);
   renderTodos();
-  showToast(`已顺延至 ${isoToSlash(todo.dateStr)}`, 'info');
+  const prioTip = upgraded ? `，优先级升为「${nextPriority}」` : '';
+  showToast(`已顺延至 ${isoToSlash(todo.dateStr)}（累计延期 ${nextCount} 次${prioTip}）`, 'info');
 }
 
 
@@ -78,6 +127,7 @@ async function postponeTodoToTomorrow(id) {
 async function deleteTodo(id) {
   await createSnapshot('删除待办前备份');
   appData.todos = appData.todos.filter(t => t.id !== id);
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('todos');
   await persistModule('todos', true);
   renderTodos();
   showToast('已删除待办（可在历史快照中找回）', 'info');
@@ -90,6 +140,8 @@ function getTodoModalSnapshot() {
   return JSON.stringify({
     id: document.getElementById('edit-todo-id').value,
     date: document.getElementById('edit-todo-date').value,
+    firstDate: document.getElementById('edit-todo-first-date').value,
+    postponeCount: document.getElementById('edit-todo-postpone-count').value,
     cat: document.getElementById('edit-todo-cat').value,
     title: document.getElementById('edit-todo-title').value,
     priority: document.getElementById('edit-todo-priority').value,
@@ -102,8 +154,11 @@ function getTodoModalSnapshot() {
 function openTodoModal(id) {
   const todo = appData.todos.find(t => t.id === id);
   if (!todo) return;
+  const dateIso = slashToIso(todo.dateStr || todayISO());
   document.getElementById('edit-todo-id').value = todo.id;
-  document.getElementById('edit-todo-date').value = slashToIso(todo.dateStr);
+  document.getElementById('edit-todo-date').value = dateIso;
+  document.getElementById('edit-todo-first-date').value = slashToIso(todo.firstDateStr || dateIso);
+  document.getElementById('edit-todo-postpone-count').value = Math.max(0, parseInt(todo.postponeCount, 10) || 0);
   document.getElementById('edit-todo-cat').value = todo.category || '综合';
   document.getElementById('edit-todo-title').value = todo.title || '';
   document.getElementById('edit-todo-priority').value = todo.priority || '中';
@@ -136,7 +191,11 @@ async function saveTodoModal() {
   }
   const todo = appData.todos.find(t => t.id === id);
   if (todo) {
-    todo.dateStr = document.getElementById('edit-todo-date').value || todayISO();
+    const nextDate = slashToIso(document.getElementById('edit-todo-date').value || todayISO());
+    const firstDateInput = document.getElementById('edit-todo-first-date').value;
+    todo.dateStr = nextDate;
+    todo.firstDateStr = slashToIso(firstDateInput || nextDate);
+    todo.postponeCount = Math.max(0, parseInt(document.getElementById('edit-todo-postpone-count').value, 10) || 0);
     todo.category = document.getElementById('edit-todo-cat').value;
     todo.title = title;
     todo.priority = document.getElementById('edit-todo-priority').value;
@@ -144,6 +203,7 @@ async function saveTodoModal() {
     todo.note = document.getElementById('edit-todo-note').value.trim();
   }
   await closeTodoModal(true);
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('todos');
   await persistModule('todos', true);
   renderTodos();
   showToast('已保存待办修改', 'success');
@@ -168,7 +228,7 @@ function renderTodoStats() {
   ];
 
   document.getElementById('stats-todo').innerHTML = cards.map((c, i) => `
-    <div class="stat-card bg-white/95 backdrop-blur border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center justify-between" style="--stagger:${i}">
+    <div class="stat-card bg-white/95 border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center justify-between" style="--stagger:${i}">
       <div>
         <div class="text-[11px] font-medium text-slate-500 mb-0.5">${c.label}</div>
         <div class="text-2xl font-extrabold ${c.color} tracking-tight">${c.value}</div>
@@ -243,7 +303,7 @@ function renderTodoHeatmap() {
 
   const isCurrentMonth = ym === today.slice(0, 7);
   el.innerHTML = `
-    <div class="bg-white/95 backdrop-blur border border-slate-200/80 rounded-2xl p-4 shadow-sm max-w-md mx-auto">
+    <div class="bg-white/95 border border-slate-200/80 rounded-2xl p-4 shadow-sm max-w-md mx-auto">
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
           <h3 class="text-sm sm:text-base font-bold text-slate-800">🗓️ 待办热力图 <span class="text-xs font-normal text-slate-400">· 格子颜色越深，当天待办越多</span></h3>
@@ -270,25 +330,34 @@ function renderTodoHeatmap() {
 
 
 // 渲染待办页：统计卡 + 热力图 + 按日期分组的待办列表
-function renderTodos(popTodoId = null) {
-  renderTodoStats();
-  renderTodoHeatmap();
+function renderTodos(popTodoId = null, opts = {}) {
+  if (!opts || !opts.skipStats) {
+    renderTodoStats();
+    renderTodoHeatmap();
+  }
   const statusFilter = document.getElementById('filter-todo-status').value;
   const catFilter = document.getElementById('filter-todo-cat').value;
   const dateFilter = document.getElementById('filter-todo-date').value;
   const kw = document.getElementById('search-todo').value.trim().toLowerCase();
 
-  let list = [...appData.todos];
-  if (statusFilter === 'pending') list = list.filter(t => !t.completed);
-  if (statusFilter === 'done') list = list.filter(t => t.completed);
-  if (catFilter) list = list.filter(t => t.category === catFilter);
-  if (dateFilter) list = list.filter(t => t.dateStr === dateFilter);
-  if (kw) {
-    list = list.filter(t =>
-      (t.title || '').toLowerCase().includes(kw) ||
-      (t.note || '').toLowerCase().includes(kw) ||
-      (t.category || '').toLowerCase().includes(kw)
-    );
+  const buildTodoIdx = t => ({
+    dateIso: slashToIso(t.dateStr),
+    haystack: `${t.title || ''}\0${t.note || ''}\0${t.category || ''}`.toLowerCase()
+  });
+
+  const src = appData.todos;
+  const list = [];
+  for (let i = 0; i < src.length; i++) {
+    const t = src[i];
+    if (statusFilter === 'pending' && t.completed) continue;
+    if (statusFilter === 'done' && !t.completed) continue;
+    if (catFilter && t.category !== catFilter) continue;
+    if (dateFilter && t.dateStr !== dateFilter) continue;
+    if (kw) {
+      const idx = typeof getRecordIndex === 'function' ? getRecordIndex('todos', t, buildTodoIdx) : buildTodoIdx(t);
+      if (!idx.haystack.includes(kw)) continue;
+    }
+    list.push(t);
   }
 
   const container = document.getElementById('todo-groups-container');
@@ -303,11 +372,12 @@ function renderTodos(popTodoId = null) {
   }
 
   const groupsMap = {};
-  list.forEach(t => {
-    const d = slashToIso(t.dateStr);
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i];
+    const d = (typeof getRecordIndex === 'function' ? getRecordIndex('todos', t, buildTodoIdx) : buildTodoIdx(t)).dateIso;
     if (!groupsMap[d]) groupsMap[d] = [];
     groupsMap[d].push(t);
-  });
+  }
 
   const sortedDates = Object.keys(groupsMap).sort((a, b) =>
     todoDateSortOrder === 'desc' ? b.localeCompare(a) : a.localeCompare(b)
@@ -336,6 +406,8 @@ function renderTodos(popTodoId = null) {
       if (a.completed !== b.completed) return a.completed ? 1 : -1;
       const pDiff = (priorityRank[a.priority] || 2) - (priorityRank[b.priority] || 2);
       if (pDiff !== 0) return pDiff;
+      const postDiff = (Number(b.postponeCount) || 0) - (Number(a.postponeCount) || 0);
+      if (postDiff !== 0) return postDiff;
       return (a.createdAt || 0) - (b.createdAt || 0);
     });
 
@@ -358,6 +430,22 @@ function renderTodos(popTodoId = null) {
 
     const itemsHtml = items.map(t => {
       const popClass = popTodoId === t.id ? 'animate-pop' : '';
+      const pc = Math.max(0, parseInt(t.postponeCount, 10) || 0);
+      const firstIso = slashToIso(t.firstDateStr || t.dateStr);
+      const hasPostponeInfo = pc > 0 || (firstIso && firstIso !== dateIso);
+      const firstLabel = formatTodoMonthDay(firstIso, dateIso);
+      const postponeBadgeClass = pc >= 3
+        ? 'bg-rose-50 text-rose-600 border border-rose-200/80'
+        : (pc >= 1
+          ? 'bg-amber-50 text-amber-700 border border-amber-200/80'
+          : 'bg-slate-100 text-slate-500 border border-slate-200/70');
+      const postponeText = pc > 0
+        ? `⏳ 原 ${firstLabel} · 延期 ${pc} 次`
+        : `📅 原 ${firstLabel}`;
+      const postponeTitle = `原始计划日期：${isoToSlash(firstIso)}${pc > 0 ? `，已延期 ${pc} 次` : ''}`;
+      const postponeBadgeHtml = hasPostponeInfo
+        ? `<span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold ${postponeBadgeClass}" title="${escapeHtml(postponeTitle)}">${escapeHtml(postponeText)}</span>`
+        : '';
       return `
         <li class="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3 px-5 py-4 border-b border-slate-100 last:border-b-0 transition-all ${t.completed ? 'bg-slate-50/60 opacity-75' : 'hover:bg-blue-50/25'}">
           <div class="flex items-start gap-3.5 flex-1 min-w-0">
@@ -367,13 +455,14 @@ function renderTodos(popTodoId = null) {
               <div class="flex flex-wrap items-center gap-2">
                 <span class="px-2.5 py-0.5 rounded-lg text-xs font-semibold ${catStyles[t.category] || catStyles['综合']}">${escapeHtml(t.category || '综合')}</span>
                 <span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold ${prioStyles[t.priority] || prioStyles['中']}">${escapeHtml(t.priority || '中')}优</span>
+                ${postponeBadgeHtml}
                 <span class="text-[15px] font-semibold break-words ${t.completed ? 'line-through text-slate-400' : 'text-slate-800'}">${escapeHtml(t.title)}</span>
               </div>
               ${t.note ? `<div class="text-xs text-slate-500 mt-1.5 break-words">${escapeHtml(t.note)}</div>` : ''}
             </div>
           </div>
           <div class="flex items-center gap-1.5 flex-shrink-0 ml-8 sm:ml-0">
-            ${!t.completed ? `<button onclick="postponeTodoToTomorrow('${t.id}')" class="btn-tactile px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-50 text-amber-700 hover:bg-amber-100" title="顺延到下一天">顺延</button>` : ''}
+            ${!t.completed ? `<button onclick="postponeTodoToTomorrow('${t.id}')" class="btn-tactile px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-50 text-amber-700 hover:bg-amber-100" title="顺延到下一天（累计延期次数并提升优先级）">顺延</button>` : ''}
             <button onclick="openTodoModal('${t.id}')" class="btn-tactile px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200">编辑</button>
             <button onclick="deleteTodo('${t.id}')" class="btn-tactile px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-50 text-rose-600 hover:bg-rose-100">删除</button>
           </div>
@@ -382,7 +471,7 @@ function renderTodos(popTodoId = null) {
     }).join('');
 
     return `
-      <div class="todo-date-group bg-white/95 backdrop-blur border border-slate-200/90 rounded-2xl shadow-sm overflow-hidden" style="--stagger:${gIdx}">
+      <div class="todo-date-group bg-white/95 border border-slate-200/90 rounded-2xl shadow-sm overflow-hidden" style="--stagger:${Math.min(gIdx, 5)}">
         <div class="px-5 py-3.5 bg-slate-50/80 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-2.5">
             <span class="text-base font-bold text-slate-800">📅 ${isoToSlash(dateIso)}</span>

@@ -169,7 +169,7 @@ function renderStatDetail(animated) {
     </div>`).join('');
 
   el.innerHTML = `
-    <div class="stat-anim bg-white/95 backdrop-blur border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-sm">
+    <div class="stat-anim bg-white/95 border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-sm">
       <div class="flex flex-wrap items-end justify-between gap-3 mb-4">
         <div>
           <div class="flex items-center gap-2 mb-1">

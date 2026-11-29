@@ -1,11 +1,97 @@
-// 标签页与视图模式切换
+// 标签页与视图模式切换（支持按需懒渲染与脏标签页延迟更新）
 // 普通 <script> 加载（兼容 file:// 打开），函数与变量为全局共享
 
 // =========================================================================
 // 6. 标签页切换与视图模式切换
 // =========================================================================
-// 切换七大标签页（数学/408/政治/待办/套卷/英语阅读/统计），同步按钮高亮与视图显示
-function switchTab(tab) {
+const ALL_TABS = ['math', '408', 'politics', 'todo', 'paper', 'reading', 'stat'];
+let currentActiveTab = 'math';
+const renderedTabs = new Set();
+const dirtyTabs = new Set(ALL_TABS);
+const staleLayoutTabs = new Set();
+
+function normalizeTabKey(tab) {
+  if (tab === 'papers') return 'paper';
+  if (tab === 'todos') return 'todo';
+  if (tab === 'readings') return 'reading';
+  return tab;
+}
+
+function markTabDirty(tab) {
+  const key = normalizeTabKey(tab);
+  if (!ALL_TABS.includes(key)) return;
+  dirtyTabs.add(key);
+  if (key === 'paper') dirtyTabs.add('stat');
+}
+
+function markAllTabsDirty() {
+  ALL_TABS.forEach(t => dirtyTabs.add(t));
+}
+
+function markTabsLayoutStale() {
+  ['math', '408', 'politics'].forEach(t => {
+    if (t !== currentActiveTab && renderedTabs.has(t)) staleLayoutTabs.add(t);
+  });
+}
+
+function refreshTabOrMarkDirty(tab, renderFn) {
+  const key = normalizeTabKey(tab);
+  if (key === currentActiveTab) {
+    dirtyTabs.delete(key);
+    renderedTabs.add(key);
+    staleLayoutTabs.delete(key);
+    if (typeof renderFn === 'function') renderFn();
+  } else {
+    markTabDirty(key);
+  }
+}
+
+function renderTabContent(tab) {
+  switch (tab) {
+    case 'math':
+      if (typeof populateSubjectFilter === 'function') populateSubjectFilter('math');
+      if (typeof renderRecords === 'function') renderRecords('math');
+      break;
+    case '408':
+      if (typeof populateSubjectFilter === 'function') populateSubjectFilter('408');
+      if (typeof renderRecords === 'function') renderRecords('408');
+      break;
+    case 'politics':
+      if (typeof populatePoliticsSubjectFilter === 'function') populatePoliticsSubjectFilter();
+      if (typeof renderPolitics === 'function') renderPolitics();
+      break;
+    case 'todo':
+      if (typeof renderTodos === 'function') renderTodos();
+      break;
+    case 'paper':
+      if (typeof renderPapers === 'function') renderPapers();
+      break;
+    case 'reading':
+      if (typeof renderReadings === 'function') renderReadings();
+      break;
+    case 'stat':
+      if (typeof renderScoreChart === 'function') renderScoreChart();
+      break;
+  }
+}
+
+function renderTabIfNeeded(tab) {
+  const key = normalizeTabKey(tab);
+  if (!renderedTabs.has(key) || dirtyTabs.has(key)) {
+    dirtyTabs.delete(key);
+    renderedTabs.add(key);
+    staleLayoutTabs.delete(key);
+    renderTabContent(key);
+    return true;
+  }
+  return false;
+}
+
+// 切换七大标签页（数学/408/政治/待办/套卷/英语阅读/统计），同步按钮高亮与视图显示，并按需懒渲染
+function switchTab(tab, options = {}) {
+  const prevTab = currentActiveTab;
+  currentActiveTab = tab;
+
   document.querySelectorAll('.tab-btn').forEach(btn => {
     const active = btn.dataset.tab === tab;
     const countEl = btn.querySelector('.tab-count'); // 「统计」页没有数量徽章
@@ -35,13 +121,23 @@ function switchTab(tab) {
     mainEl.classList.toggle('max-w-[1380px]', tab !== 'reading');
   }
 
-  // 进入统计页时重绘图表（数据可能刚变过）
-  if (tab === 'stat') renderScoreChart();
-  if (tab !== 'reading' && typeof hideReadingToolbar === 'function') hideReadingToolbar();
-  // 切换到数学/408/政治页时，容器刚从 display:none 变为可见，重新计算备注溢出遮罩
-  if ((tab === 'math' || tab === '408' || tab === 'politics') && typeof markNoteOverflows === 'function') {
-    const sec = document.getElementById(`view-${tab}`);
-    if (sec) markNoteOverflows(sec);
+  if (prevTab === 'reading' && tab !== 'reading' && typeof hideReadingToolbar === 'function') {
+    hideReadingToolbar();
+  }
+  if (options && options.skipRender) return;
+
+  const didRender = renderTabIfNeeded(tab);
+  // 仅当之前发生了窗口缩放/字体切换且该页已渲染未重绘时，补一次单帧排版/溢出测量
+  if (!didRender && staleLayoutTabs.has(tab)) {
+    staleLayoutTabs.delete(tab);
+    if (tab === 'politics') {
+      const sec = document.getElementById('records-container-politics');
+      if (typeof schedulePoliticsStageLayout === 'function') schedulePoliticsStageLayout(sec);
+      else if (sec && typeof markNoteOverflows === 'function') markNoteOverflows(sec);
+    } else if (tab === 'math' || tab === '408') {
+      const sec = document.getElementById(`view-${tab}`);
+      if (sec && typeof markNoteOverflows === 'function') markNoteOverflows(sec);
+    }
   }
 }
 
@@ -52,9 +148,9 @@ function setViewMode(mod, mode) {
   savePrefs();
   updateViewModeButtons(mod);
   if (mod === 'politics') {
-    if (typeof renderPolitics === 'function') renderPolitics();
+    if (typeof renderPolitics === 'function') renderPolitics(null, { skipStats: true });
   } else {
-    renderRecords(mod);
+    renderRecords(mod, null, { skipStats: true });
   }
 }
 

@@ -11,8 +11,8 @@
   <!-- Google Fonts & 霞鹜文楷（Claude 风格温润书卷楷体 / 思源宋体 / Inter 无衬线，离线自动回退系统楷体/宋体） -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;0,6..72,700;1,6..72,400&family=Noto+Serif+SC:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-webfont@1.7.0/style.min.css">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400&family=Noto+Serif+SC:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/style.min.css">
   <link rel="stylesheet" href="css/app.css">
   <!-- KaTeX 数学公式渲染（CDN，加载失败时降级显示原始 TeX 文本） -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
@@ -82,11 +82,64 @@
             <kbd class="hidden 2xl:inline-block ml-0.5 px-1.5 py-0.5 text-[10px] font-medium bg-white/20 rounded">Ctrl+S</kbd>
           </button>
 
-          <!-- 中文字体切换（默认 Claude 书卷楷体，可切 楷体 / 宋体 / 黑体） -->
-          <button id="fontSwitchBtn" onclick="cycleFontPreset()" class="hdr-ctrl hdr-ghost" title="当前字体：Claude 书卷楷体（点击切换：楷体 / 宋体 / 黑体）">
-            <span>🖋️</span>
-            <span id="fontSwitchText">楷体</span>
-          </button>
+          <!-- 字体与排版设置面板（支持切换字体 / 自由调节字号与粗细） -->
+          <div id="fontControlWrap" class="relative">
+            <button id="fontSwitchBtn" type="button" onclick="toggleFontPopover()" class="hdr-ctrl hdr-ghost" title="字体与排版设置：切换字体 / 调整字号与粗细">
+              <span>🖋️</span>
+              <span id="fontSwitchText">楷体</span>
+            </button>
+            <div id="fontPopover" class="hidden absolute right-0 top-full mt-2 w-80 bg-white border border-slate-200/90 rounded-2xl shadow-xl p-4 z-50 text-left space-y-3.5" onclick="event.stopPropagation()">
+              <div class="flex items-center justify-between pb-2 border-b border-slate-100">
+                <span class="text-sm font-bold text-slate-800">🖋️ 字体与排版</span>
+                <button type="button" onclick="resetFontSettings()" class="btn-tactile px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200">↺ 恢复默认</button>
+              </div>
+
+              <!-- 1. 字体风格 -->
+              <div>
+                <div class="text-xs font-semibold text-slate-500 mb-1.5">字体风格</div>
+                <div class="grid grid-cols-3 gap-1.5">
+                  <button type="button" data-font-preset="claude-kai" onclick="setFontPreset('claude-kai')" class="font-pop-pill">书卷楷体</button>
+                  <button type="button" data-font-preset="claude-serif" onclick="setFontPreset('claude-serif')" class="font-pop-pill">衬线宋体</button>
+                  <button type="button" data-font-preset="sans" onclick="setFontPreset('sans')" class="font-pop-pill">清爽黑体</button>
+                </div>
+              </div>
+
+              <!-- 2. 字体大小 -->
+              <div>
+                <div class="flex items-center justify-between text-xs mb-1.5">
+                  <span class="font-semibold text-slate-500">字体大小</span>
+                  <span id="fontScaleLabel" class="font-bold text-blue-600 tabular-nums">100%</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button type="button" onclick="stepFontScale(-0.05)" class="btn-tactile px-2 py-1 rounded-lg text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100" title="缩小字号">A-</button>
+                  <input type="range" id="fontScaleRange" min="85" max="125" step="5" value="100" oninput="setFontScale(this.value / 100)" class="font-pop-range flex-1 cursor-pointer" aria-label="字体大小缩放" />
+                  <button type="button" onclick="stepFontScale(0.05)" class="btn-tactile px-2 py-1 rounded-lg text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100" title="放大字号">A+</button>
+                </div>
+              </div>
+
+              <!-- 3. 字体粗细 -->
+              <div>
+                <div class="flex items-center justify-between text-xs mb-1.5">
+                  <span class="font-semibold text-slate-500">字体粗细</span>
+                  <span id="fontWeightLabel" class="font-bold text-blue-600 tabular-nums">偏细 (350)</span>
+                </div>
+                <input type="range" id="fontWeightRange" min="0" max="4" step="1" value="1" oninput="setFontWeightByIndex(this.value)" class="font-pop-range w-full cursor-pointer mb-2" aria-label="字体粗细档位" />
+                <div class="grid grid-cols-5 gap-1">
+                  <button type="button" data-font-weight="300" onclick="setFontWeight(300)" class="font-pop-pill">纤细</button>
+                  <button type="button" data-font-weight="350" onclick="setFontWeight(350)" class="font-pop-pill">偏细</button>
+                  <button type="button" data-font-weight="400" onclick="setFontWeight(400)" class="font-pop-pill">标准</button>
+                  <button type="button" data-font-weight="500" onclick="setFontWeight(500)" class="font-pop-pill">适中</button>
+                  <button type="button" data-font-weight="600" onclick="setFontWeight(600)" class="font-pop-pill">偏粗</button>
+                </div>
+              </div>
+
+              <!-- 实时排版预览 -->
+              <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 px-3 py-2 text-xs text-slate-700 leading-relaxed">
+                <div class="text-[11px] text-slate-400 mb-0.5">实时预览</div>
+                <div>考研 408 · <strong>重点结论</strong>与正文排布效果</div>
+              </div>
+            </div>
+          </div>
 
           <!-- 历史快照 -->
           <button onclick="openSnapshotModal()" class="hdr-ctrl hdr-ghost">
@@ -147,7 +200,7 @@
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 mb-5" id="stats-math"></div>
 
       <!-- 工具栏 -->
-      <div class="bg-white/95 backdrop-blur border border-slate-200/90 rounded-2xl shadow-sm p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div class="bg-white/95 border border-slate-200/90 rounded-2xl shadow-sm p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2.5">
           <select id="filter-subject-math" onchange="onRecordFilterChange('math')" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"></select>
           <select id="filter-status-math" onchange="onRecordFilterChange('math')" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none">
@@ -162,7 +215,7 @@
             <option value="firstDateDesc">按首次日期 ↓</option>
           </select>
           <div class="relative">
-            <input type="text" id="search-math" placeholder="搜索知识点 / 来源 / 备注..." oninput="onRecordFilterChange('math')"
+            <input type="text" id="search-math" placeholder="搜索知识点 / 来源 / 备注..." oninput="onRecordSearchInput('math')"
               class="w-full sm:w-56 pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none transition-all" />
             <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">🔍</span>
           </div>
@@ -190,7 +243,7 @@
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 mb-5" id="stats-408"></div>
 
       <!-- 工具栏 -->
-      <div class="bg-white/95 backdrop-blur border border-slate-200/90 rounded-2xl shadow-sm p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div class="bg-white/95 border border-slate-200/90 rounded-2xl shadow-sm p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2.5">
           <select id="filter-subject-408" onchange="onRecordFilterChange('408')" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"></select>
           <select id="filter-status-408" onchange="onRecordFilterChange('408')" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none">
@@ -205,7 +258,7 @@
             <option value="firstDateDesc">按首次日期 ↓</option>
           </select>
           <div class="relative">
-            <input type="text" id="search-408" placeholder="搜索知识点 / 来源 / 备注..." oninput="onRecordFilterChange('408')"
+            <input type="text" id="search-408" placeholder="搜索知识点 / 来源 / 备注..." oninput="onRecordSearchInput('408')"
               class="w-full sm:w-56 pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none transition-all" />
             <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">🔍</span>
           </div>
@@ -232,7 +285,7 @@
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 mb-5" id="stats-politics"></div>
 
       <!-- 工具栏 -->
-      <div class="bg-white/95 backdrop-blur border border-slate-200/90 rounded-2xl shadow-sm p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div class="bg-white/95 border border-slate-200/90 rounded-2xl shadow-sm p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2.5">
           <select id="filter-subject-politics" onchange="onRecordFilterChange('politics')" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-rose-500 focus:ring-2 focus:ring-rose-500/15 outline-none"></select>
           <select id="filter-kind-politics" onchange="onRecordFilterChange('politics')" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-rose-500 focus:ring-2 focus:ring-rose-500/15 outline-none">
@@ -254,7 +307,7 @@
             <option value="accuracyAsc">按自测正确率 ↑</option>
           </select>
           <div class="relative">
-            <input type="text" id="search-politics" placeholder="搜索考点 / 题干 / 选项 / 解析..." oninput="onRecordFilterChange('politics')"
+            <input type="text" id="search-politics" placeholder="搜索考点 / 题干 / 选项 / 解析..." oninput="onRecordSearchInput('politics')"
               class="w-full sm:w-56 pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-rose-500 focus:ring-2 focus:ring-rose-500/15 outline-none transition-all" />
             <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">🔍</span>
           </div>
@@ -293,7 +346,7 @@
       </div>
 
       <!-- 快速添加待办 -->
-      <div class="bg-white/95 backdrop-blur border border-slate-200/90 rounded-2xl shadow-sm p-4 sm:p-5 mb-5">
+      <div class="bg-white/95 border border-slate-200/90 rounded-2xl shadow-sm p-4 sm:p-5 mb-5">
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-center">
           <input type="date" id="quick-todo-date" title="任务日期"
             class="lg:col-span-2 px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none" />
@@ -321,17 +374,17 @@
       </div>
 
       <!-- 待办筛选工具栏 -->
-      <div class="bg-white/95 backdrop-blur border border-slate-200/90 rounded-2xl shadow-sm p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div class="bg-white/95 border border-slate-200/90 rounded-2xl shadow-sm p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2.5">
           <button id="todo-sort-btn" onclick="toggleTodoDateSort()" class="btn-tactile px-3.5 py-2 rounded-xl text-sm font-semibold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100">
             📅 按日期降序（最新在前）↓
           </button>
-          <select id="filter-todo-status" onchange="renderTodos()" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white outline-none">
+          <select id="filter-todo-status" onchange="onTodoFilterChange()" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white outline-none">
             <option value="all">全部状态</option>
             <option value="pending">仅看未完成</option>
             <option value="done">仅看已完成</option>
           </select>
-          <select id="filter-todo-cat" onchange="renderTodos()" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white outline-none">
+          <select id="filter-todo-cat" onchange="onTodoFilterChange()" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white outline-none">
             <option value="">全部分类</option>
             <option value="数学">数学</option>
             <option value="408">408</option>
@@ -339,14 +392,14 @@
             <option value="政治">政治</option>
             <option value="综合">综合</option>
           </select>
-          <input type="date" id="filter-todo-date" onchange="renderTodos()" title="按指定日期筛选"
+          <input type="date" id="filter-todo-date" onchange="onTodoFilterChange()" title="按指定日期筛选"
             class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white outline-none" />
           <button onclick="clearTodoFilters()" class="btn-tactile px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200">
             重置筛选
           </button>
         </div>
         <div class="relative">
-          <input type="text" id="search-todo" placeholder="搜索待办内容 / 备注..." oninput="renderTodos()"
+          <input type="text" id="search-todo" placeholder="搜索待办内容 / 备注..." oninput="onTodoSearchInput()"
             class="w-full sm:w-52 pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-blue-500 outline-none" />
           <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">🔍</span>
         </div>
@@ -361,7 +414,7 @@
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 mb-5" id="stats-paper"></div>
 
       <!-- 工具栏 -->
-      <div class="bg-white/95 backdrop-blur border border-slate-200/90 rounded-2xl shadow-sm p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div class="bg-white/95 border border-slate-200/90 rounded-2xl shadow-sm p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2.5">
           <select id="filter-paper-mod" onchange="onRecordFilterChange('papers')" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-blue-500 outline-none">
             <option value="">全部科目</option>
@@ -375,7 +428,7 @@
             <option value="scoreAsc">按总分 ↑</option>
           </select>
           <div class="relative">
-            <input type="text" id="search-paper" placeholder="搜索卷名 / 错误点 / 备注..." oninput="onRecordFilterChange('papers')"
+            <input type="text" id="search-paper" placeholder="搜索卷名 / 错误点 / 备注..." oninput="onRecordSearchInput('papers')"
               class="w-full sm:w-56 pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-700 focus:bg-white focus:border-blue-500 outline-none" />
             <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">🔍</span>
           </div>
@@ -394,7 +447,7 @@
     <section id="view-reading" class="view-section">
       <div id="reading-layout" class="flex flex-col lg:flex-row gap-4 items-start">
         <!-- 左：文章列表（可收起，默认紧凑宽度） -->
-        <aside id="reading-left-pane" class="w-full lg:w-60 xl:w-64 shrink-0 bg-white/95 backdrop-blur border border-slate-200/90 rounded-2xl shadow-sm p-3.5 lg:sticky lg:top-24 transition-all">
+        <aside id="reading-left-pane" class="w-full lg:w-60 xl:w-64 shrink-0 bg-white/95 border border-slate-200/90 rounded-2xl shadow-sm p-3.5 lg:sticky lg:top-24 transition-all">
           <div class="flex items-center justify-between gap-1 mb-2">
             <div class="text-sm font-bold text-slate-800 shrink-0">📚 阅读文章</div>
             <div class="flex items-center gap-1">
@@ -421,7 +474,7 @@
           </div>
           <div class="space-y-1.5 mb-2.5">
             <div class="relative">
-              <input type="text" placeholder="搜索标题 / 原文 / 批注 / 题材..." oninput="onReadingSearch(this.value)"
+              <input type="text" id="reading-list-search" placeholder="搜索标题 / 原文 / 批注 / 题材..." oninput="onReadingSearch(this.value)"
                 class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs text-slate-700 focus:bg-white focus:border-blue-500 outline-none" />
               <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs">🔍</span>
             </div>
@@ -440,9 +493,9 @@
           <div id="reading-list" class="space-y-2 lg:max-h-[calc(100vh-17rem)] overflow-y-auto pr-0.5"></div>
         </aside>
         <!-- 中：阅读器 + 段落笔记 + 总结（自适应撑满，占比最大） -->
-        <div id="reading-reader" class="w-full lg:flex-1 bg-white/95 backdrop-blur border border-slate-200/90 rounded-2xl shadow-sm min-w-0"></div>
+        <div id="reading-reader" class="w-full lg:flex-1 bg-white/95 border border-slate-200/90 rounded-2xl shadow-sm min-w-0"></div>
         <!-- 右：批注与生词/长难句复习栏（可收起） -->
-        <aside id="reading-right-pane" class="w-full lg:w-72 xl:w-80 shrink-0 bg-white/95 backdrop-blur border border-slate-200/90 rounded-2xl shadow-sm p-3.5 lg:sticky lg:top-24 transition-all">
+        <aside id="reading-right-pane" class="w-full lg:w-72 xl:w-80 shrink-0 bg-white/95 border border-slate-200/90 rounded-2xl shadow-sm p-3.5 lg:sticky lg:top-24 transition-all">
           <div class="flex items-center justify-between gap-1.5 mb-2">
             <div class="text-sm font-bold text-slate-800">🖍️ 高亮与评论</div>
             <div class="flex items-center gap-1">
@@ -467,16 +520,22 @@
     </section>
   </main>
 
-  <!-- ==================== MODAL 1: 薄弱点编辑 / 新增 ==================== -->
+  <!-- ==================== MODAL 1: 薄弱点编辑 / 新增（完整 Markdown 编辑器工作台） ==================== -->
   <div id="recordModal" class="modal-backdrop" onclick="if(event.target===this) guardEditorBackdrop(this)">
-    <div id="recordModalPanel" class="modal-panel bg-white rounded-2xl w-full max-w-4xl shadow-2xl border border-slate-100 overflow-hidden">
-      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
-        <h3 id="recordModalTitle" class="text-base font-bold text-slate-900">新增薄弱点</h3>
-        <button onclick="closeRecordModal()" class="btn-tactile w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-200/70 hover:text-slate-700">✕</button>
+    <div id="recordModalPanel" class="modal-panel bg-white rounded-2xl w-full max-w-4xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[92vh]">
+      <div class="px-5 sm:px-6 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/75 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <h3 id="recordModalTitle" class="text-base font-bold text-slate-900 shrink-0">新增薄弱点</h3>
+          <span id="rec-meta-summary" class="hidden text-xs font-medium text-slate-600 bg-white border border-slate-200 px-2.5 py-0.5 rounded-lg truncate max-w-[380px]"></span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="rec-meta-toggle-btn" onclick="toggleRecordMetaCollapsed()" class="btn-tactile px-2.5 py-1 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-600 hover:bg-slate-100" title="收起上方属性区，专注 Markdown 写作">▾ 收起属性</button>
+          <button onclick="closeRecordModal()" class="btn-tactile w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-200/70 hover:text-slate-700">✕</button>
+        </div>
       </div>
-      <div class="modal-scroll-body p-6 sm:p-7 space-y-4 max-h-[84vh] overflow-y-auto">
+      <div class="modal-scroll-body p-5 sm:p-6 space-y-3.5 overflow-y-auto flex-1 min-h-0 flex flex-col">
         <!-- 自动草稿恢复提示条 -->
-        <div id="rec-draft-banner" class="hidden flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs">
+        <div id="rec-draft-banner" class="hidden flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs shrink-0">
           <span class="text-amber-800 font-semibold">📝 检测到上次未保存草稿（<span id="rec-draft-time"></span>）</span>
           <div class="flex items-center gap-1.5">
             <button type="button" onclick="restoreRecordDraft()" class="btn-tactile px-2.5 py-1 rounded-lg font-bold bg-amber-600 text-white hover:bg-amber-700">恢复草稿</button>
@@ -485,115 +544,145 @@
         </div>
         <input type="hidden" id="rec-module" />
         <input type="hidden" id="rec-id" />
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div>
-            <label class="block text-xs font-semibold text-slate-500 mb-1.5">科目</label>
-            <select id="rec-subject" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"></select>
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-500 mb-1.5">错误类型</label>
-            <select id="rec-type" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none">
-              <option value="知识缺失">知识缺失</option>
-              <option value="理解错误">理解错误</option>
-              <option value="思路卡壳">思路卡壳</option>
-              <option value="计算失误">计算失误</option>
-              <option value="概念混淆">概念混淆</option>
-              <option value="其他">其他</option>
-            </select>
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 mb-1.5">知识点 / 题目名称 *</label>
-          <input type="text" id="rec-topic" placeholder="例如：27|李六|物理应用 或 Cache 的写回策略"
-            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none" />
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div>
-            <label class="block text-xs font-semibold text-slate-500 mb-1.5">来源</label>
-            <input type="text" id="rec-source" list="source-suggestions" placeholder="例如：模拟卷 / 真题 / 模拟题"
-              class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none" />
-            <datalist id="source-suggestions">
-              <option value="模拟卷"></option>
-              <option value="真题"></option>
-              <option value="模拟题"></option>
-              <option value="强化课"></option>
-              <option value="王道单科书"></option>
-            </datalist>
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-500 mb-1.5">当前状态</label>
-            <select id="rec-status" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none">
-              <option value="待解决">待解决</option>
-              <option value="复习中">复习中</option>
-              <option value="已掌握">已掌握</option>
-            </select>
-          </div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div>
-            <label class="block text-xs font-semibold text-slate-500 mb-1.5">遗忘次数</label>
-            <input type="number" min="1" id="rec-forgetCount" value="1"
-              class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none" />
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-500 mb-1.5">最近日期</label>
-            <input type="date" id="rec-date"
-              class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none" />
-          </div>
-        </div>
-        <div>
-          <div class="flex items-center justify-between mb-1.5">
-            <label class="text-xs font-semibold text-slate-500">备注 / 反思
-              <span class="ml-1 align-middle text-[10px] font-bold text-blue-600 bg-blue-50 border border-blue-100 px-1.5 py-0.5 rounded-md" title="支持 Markdown 语法">Markdown</span>
-            </label>
-            <div class="flex items-center gap-0.5 bg-slate-100 rounded-lg p-0.5">
-              <button type="button" id="rec-note-tab-edit" onclick="recNoteSwitchTab('edit')"
-                class="md-tab-btn">✍️ 编辑</button>
-              <button type="button" id="rec-note-tab-split" onclick="recNoteSwitchTab('split')"
-                class="md-tab-btn" title="左边写，右边实时渲染">⇔ 分屏</button>
-              <button type="button" id="rec-note-tab-preview" onclick="recNoteSwitchTab('preview')"
-                class="md-tab-btn">👁️ 预览</button>
-              <button type="button" id="rec-note-fullscreen-btn" onclick="toggleModalEditorFullscreen('recordModalPanel','rec-note-fullscreen-btn')"
-                class="md-tab-btn" title="放大写作空间">⛶ 放大</button>
+
+        <!-- 可折叠卡片属性栏（紧凑排布，把核心空间留给 Markdown 编辑器） -->
+        <div id="rec-meta-wrap" class="space-y-3 p-3.5 rounded-2xl bg-slate-50/70 border border-slate-200/80 shrink-0">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            <div class="lg:col-span-5">
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">知识点 / 题目名称 *</label>
+              <input type="text" id="rec-topic" placeholder="例如：27|李六|物理应用 或 Cache 的写回策略"
+                class="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none" />
+            </div>
+            <div class="lg:col-span-2">
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">科目</label>
+              <select id="rec-subject" class="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"></select>
+            </div>
+            <div class="lg:col-span-2">
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">错误类型</label>
+              <select id="rec-type" class="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none">
+                <option value="知识缺失">知识缺失</option>
+                <option value="理解错误">理解错误</option>
+                <option value="思路卡壳">思路卡壳</option>
+                <option value="计算失误">计算失误</option>
+                <option value="概念混淆">概念混淆</option>
+                <option value="其他">其他</option>
+              </select>
+            </div>
+            <div class="lg:col-span-3">
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">当前状态</label>
+              <select id="rec-status" class="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none">
+                <option value="待解决">待解决</option>
+                <option value="复习中">复习中</option>
+                <option value="已掌握">已掌握</option>
+              </select>
             </div>
           </div>
-          <div id="rec-note-toolbar" class="flex flex-wrap items-center gap-1 mb-2.5">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">来源</label>
+              <input type="text" id="rec-source" list="source-suggestions" placeholder="例如：模拟卷 / 真题 / 模拟题"
+                class="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none" />
+              <datalist id="source-suggestions">
+                <option value="模拟卷"></option>
+                <option value="真题"></option>
+                <option value="模拟题"></option>
+                <option value="强化课"></option>
+                <option value="王道单科书"></option>
+              </datalist>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">遗忘次数</label>
+              <input type="number" min="1" id="rec-forgetCount" value="1"
+                class="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">最近日期</label>
+              <input type="date" id="rec-date"
+                class="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none" />
+            </div>
+          </div>
+        </div>
+
+        <!-- 完整 Markdown 编辑器工作台 -->
+        <div class="flex-1 min-h-0 flex flex-col">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5 shrink-0">
+            <div class="flex items-center gap-1.5">
+              <label class="text-xs font-semibold text-slate-600">备注 / 反思</label>
+              <span class="text-[10px] font-bold text-blue-600 bg-blue-50 border border-blue-100 px-1.5 py-0.5 rounded-md">Markdown · 粘贴图片</span>
+              <button type="button" onclick="mdOpenToolbarPopover('rec-note','help',this)" title="查看全部快捷键与 Markdown 语法" class="px-1.5 py-0.5 rounded-md text-[11px] font-semibold text-slate-500 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 transition-colors">? 快捷键</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-0.5 bg-slate-100 rounded-lg p-0.5">
+              <button type="button" id="rec-note-tab-edit" onclick="recNoteSwitchTab('edit')" class="md-tab-btn">✍️ 编辑</button>
+              <button type="button" id="rec-note-tab-split" onclick="recNoteSwitchTab('split')" class="md-tab-btn" title="左边写，右边实时渲染">⇔ 分屏</button>
+              <button type="button" id="rec-note-tab-preview" onclick="recNoteSwitchTab('preview')" class="md-tab-btn">👁️ 预览</button>
+              <button type="button" id="rec-note-sync-btn" onclick="mdToggleSyncScroll('rec-note')" class="md-tab-btn md-tab-active" title="分屏时编辑区与预览区同步滚动">⇅ 同步</button>
+              <button type="button" id="rec-note-fullscreen-btn" onclick="toggleModalEditorFullscreen('recordModalPanel','rec-note-fullscreen-btn')" class="md-tab-btn" title="放大写作空间">⛶ 放大</button>
+            </div>
+          </div>
+
+          <div id="rec-note-toolbar" class="flex flex-wrap items-center gap-1 mb-2 shrink-0">
+            <button type="button" onclick="mdOpenToolbarPopover('rec-note','heading',this)" title="标题 H1~H4（Ctrl+1~4）" class="md-tool font-bold">H ▾</button>
             <button type="button" onclick="recNoteWrapSel('**','**','加粗文字')" title="加粗（Ctrl+B）" class="md-tool font-bold">B</button>
             <button type="button" onclick="recNoteWrapSel('*','*','斜体文字')" title="斜体（Ctrl+I）" class="md-tool italic font-serif">I</button>
             <button type="button" onclick="recNoteWrapSel('==','==','重点高亮')" title="荧光高亮 ==文字==（Ctrl+H）" class="md-tool md-tool-mark">高亮</button>
-            <button type="button" onclick="recNoteWrapSel('~~','~~','删除文字')" title="删除线" class="md-tool line-through">S</button>
+            <button type="button" onclick="recNoteWrapSel('~~','~~','删除文字')" title="删除线（Ctrl+Shift+S）" class="md-tool line-through">S</button>
             <button type="button" onclick="recNoteWrapSel('`','`','代码')" title="行内代码（Ctrl+E）" class="md-tool font-mono text-[11px]">&lt;code&gt;</button>
             <span class="w-px h-4 bg-slate-200 mx-0.5"></span>
-            <button type="button" onclick="recNotePrefixLines('## ')" title="标题" class="md-tool font-bold">H</button>
             <button type="button" onclick="recNotePrefixLines('- ')" title="无序列表（支持回车自动续行）" class="md-tool">• 列表</button>
             <button type="button" onclick="recNotePrefixLines('', true)" title="有序列表（支持回车序号自增）" class="md-tool">1. 序号</button>
             <button type="button" onclick="recNotePrefixLines('- [ ] ')" title="待办复选框" class="md-tool">☑ 任务</button>
             <button type="button" onclick="recNotePrefixLines('> ')" title="引用" class="md-tool">❝ 引用</button>
-            <button type="button" onclick="recNoteInsert('\n> [!WARN] 易错避坑\n> 写下容易踩坑的前提条件...\n')" title="插入避坑提示框" class="md-tool">⚠️ 避坑框</button>
+            <button type="button" onclick="mdOpenToolbarPopover('rec-note','callout',this)" title="插入 TIP / WARN / KEY / NOTE 提示框" class="md-tool">💡 提示框 ▾</button>
+            <button type="button" onclick="recNoteInsert('\n---\n')" title="插入分隔线 ---" class="md-tool">— 分隔</button>
             <span class="w-px h-4 bg-slate-200 mx-0.5"></span>
-            <button type="button" onclick="recNoteWrapSel('$', '$', 'x^2')" title="快速包裹行内公式 $...$（Ctrl+M）" class="md-tool">$ 行内</button>
+            <button type="button" onclick="mdOpenToolbarPopover('rec-note','image',this)" title="插入本地图片 / 剪贴板粘贴 / 图片链接（也可直接 Ctrl+V 或拖入图片）" class="md-tool md-tool-img">🖼️ 图片 ▾</button>
+            <input type="file" id="rec-note-img-input" accept="image/*" multiple class="hidden" onchange="mdOnImageFileChange('rec-note', event)" />
+            <button type="button" id="rec-note-link-btn" onclick="mdOpenToolbarPopover('rec-note','link',this)" title="插入链接（Ctrl+K）" class="md-tool">🔗 链接</button>
+            <button type="button" onclick="mdOpenToolbarPopover('rec-note','table',this)" title="可视化选择行列插入表格" class="md-tool">▦ 表格 ▾</button>
+            <button type="button" onclick="mdOpenToolbarPopover('rec-note','code',this)" title="选择语言插入代码块（Ctrl+Shift+C）" class="md-tool">{ } 代码 ▾</button>
+            <span class="w-px h-4 bg-slate-200 mx-0.5"></span>
+            <button type="button" onclick="recNoteWrapSel('$', '$', 'x^2')" title="行内公式 $...$（Ctrl+M）" class="md-tool">$ 行内</button>
+            <button type="button" onclick="recNoteInsert('\n$$\n\\frac{a}{b}\n$$\n')" title="独立公式块 $$...$$" class="md-tool">$$ 块</button>
             <button type="button" onclick="openMathStudio('rec-note','formula')" title="打开可视化公式编辑器（Ctrl+Shift+M，光标放在已有公式内可原位修改）" class="md-tool md-tool-accent">∫ 公式编辑器</button>
             <button type="button" onclick="openMathStudio('rec-note','matrix')" title="Excel 式可视化矩阵 / 行列式 / 增广阵 / 分段函数生成器（Ctrl+Shift+X）" class="md-tool md-tool-accent">⊞ 矩阵</button>
-            <button type="button" onclick="openMathStudio('rec-note','symbols')" title="按中文俗称搜索 LaTeX 符号并一键插入" class="md-tool md-tool-accent">📖 符号俗称</button>
-            <span class="w-px h-4 bg-slate-200 mx-0.5"></span>
-            <button type="button" onclick="recNoteWrapSel('[', '](https://)', '链接文字')" title="插入链接" class="md-tool">🔗 链接</button>
-            <button type="button" onclick="recNoteInsert('\n| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |\n')" title="插入表格" class="md-tool">▦ 表格</button>
-            <button type="button" onclick="recNoteInsert('\n```\n代码块\n```\n')" title="插入代码块" class="md-tool">{ } 代码块</button>
+            <button type="button" onclick="openMathStudio('rec-note','symbols')" title="按中文俗称搜索 LaTeX 符号并一键插入" class="md-tool md-tool-accent">📖 符号</button>
           </div>
-          <div id="rec-note-flex" class="rec-note-flex">
-            <textarea id="rec-note" rows="13" onkeydown="recNoteKeydown(event)" oninput="recNoteLivePreview()" placeholder="记录为什么错、核心公式/结论是什么、下次怎么避坑...&#10;&#10;支持：==重点高亮==、**加粗**、- [ ] 任务、> [!WARN] 避坑框、代码块、表格&#10;快捷键：Ctrl+B 加粗 · Ctrl+H 高亮 · Ctrl+M 公式 · Ctrl+Shift+M 公式编辑器 · Ctrl+Shift+X 矩阵生成器"
-              class="rec-note-ta w-full px-4 py-3 rounded-xl border border-slate-200 text-sm leading-relaxed focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none resize-y"></textarea>
+
+          <!-- 已插本地图片缩略管理条 -->
+          <div id="rec-note-images-bar" class="hidden md-images-bar mb-2 shrink-0"></div>
+
+          <!-- 编辑 / 分栏拖拽 / 实时预览区 -->
+          <div id="rec-note-flex" class="rec-note-flex flex-1 min-h-0 relative">
+            <div id="rec-note-drop-overlay" class="md-drop-overlay">
+              <div class="text-center">
+                <div class="text-2xl mb-1">🖼️</div>
+                <div class="text-sm font-bold text-blue-700">松开鼠标，立即插入图片到 Markdown</div>
+                <div class="text-xs text-blue-500 mt-0.5">自动压缩存入本地 assets/，不膨胀 JSON</div>
+              </div>
+            </div>
+            <div class="md-editor-pane">
+              <textarea id="rec-note" rows="13" onkeydown="recNoteKeydown(event)" oninput="recNoteLivePreview()" placeholder="记录为什么错、核心公式/结论是什么、下次怎么避坑…&#10;&#10;• 直接 Ctrl+V 粘贴截图，或将本地图片拖入此区域自动压缩插图&#10;• 支持完整 Markdown：# 标题、==高亮==、~~删除线~~、☑ 任务、> [!WARN] 避坑框、表格、代码块、$公式$&#10;• 快捷键：Ctrl+B 加粗 · Ctrl+K 链接 · Ctrl+1~4 标题 · Ctrl+Shift+M 公式编辑器 · Ctrl+Enter 保存"
+                class="rec-note-ta w-full h-full px-4 py-3 rounded-xl border border-slate-200 text-sm leading-relaxed focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none resize-y"></textarea>
+            </div>
+            <div id="rec-note-resizer" class="md-split-resizer hidden" title="左右拖动调整编辑与预览宽度"></div>
             <div id="rec-note-preview" class="hidden md-body rec-note-pv w-full px-5 py-4 rounded-xl border border-slate-200 bg-slate-50/60 text-sm text-slate-700 overflow-y-auto"></div>
           </div>
+
+          <!-- 底部状态栏 -->
+          <div id="rec-note-status-bar" class="md-status-bar mt-1.5 shrink-0"></div>
         </div>
-        <div id="rec-forget-history-wrap" class="hidden">
-          <label class="block text-xs font-semibold text-slate-500 mb-1.5">遗忘轨迹（每次 +1 自动记录时间）</label>
-          <div id="rec-forget-history" class="px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs text-slate-600 space-y-1 max-h-36 overflow-y-auto"></div>
+
+        <div id="rec-forget-history-wrap" class="hidden shrink-0">
+          <label class="block text-xs font-semibold text-slate-500 mb-1">遗忘轨迹（每次 +1 自动记录时间）</label>
+          <div id="rec-forget-history" class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-xs text-slate-600 space-y-1 max-h-28 overflow-y-auto"></div>
         </div>
       </div>
-      <div class="px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex justify-end gap-2.5">
-        <button onclick="closeRecordModal()" class="btn-tactile px-4 py-2 rounded-xl text-sm font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-50">取消</button>
-        <button onclick="saveRecordModal()" class="btn-tactile px-5 py-2 rounded-xl text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 shadow-sm">保存记录</button>
+      <div class="px-5 sm:px-6 py-3.5 border-t border-slate-100 bg-slate-50/75 flex items-center justify-between gap-2.5 shrink-0">
+        <span class="text-[11px] text-slate-400 hidden sm:inline">提示：编辑弹窗中按 <kbd class="px-1 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-mono">Ctrl+Enter</kbd> 快速保存</span>
+        <div class="flex items-center gap-2.5 ml-auto">
+          <button onclick="closeRecordModal()" class="btn-tactile px-4 py-2 rounded-xl text-sm font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-50">取消</button>
+          <button onclick="saveRecordModal()" class="btn-tactile px-5 py-2 rounded-xl text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 shadow-sm">保存记录</button>
+        </div>
       </div>
     </div>
   </div>
@@ -642,6 +731,16 @@
               <option value="false">未完成</option>
               <option value="true">已完成</option>
             </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1.5">原始日期</label>
+            <input type="date" id="edit-todo-first-date" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:border-blue-500 outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1.5">延期次数</label>
+            <input type="number" min="0" step="1" id="edit-todo-postpone-count" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:border-blue-500 outline-none" />
           </div>
         </div>
         <div>
@@ -1179,39 +1278,64 @@
           </div>
         </div>
 
-        <!-- 答案解析 / 知识点笔记（Markdown 分屏实时渲染） -->
+        <!-- 答案解析 / 知识点笔记（完整 Markdown 分屏工作台，支持正文中粘贴图片） -->
         <div>
-          <div class="flex items-center justify-between mb-1.5">
-            <label class="text-xs font-semibold text-slate-500">
-              <span id="pol-analysis-label">答案解析 / 避坑笔记</span>
-              <span class="ml-1 align-middle text-[10px] font-bold text-rose-600 bg-rose-50 border border-rose-100 px-1.5 py-0.5 rounded-md">Markdown</span>
-            </label>
-            <div class="flex items-center gap-0.5 bg-slate-100 rounded-lg p-0.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <div class="flex items-center gap-1.5">
+              <label class="text-xs font-semibold text-slate-500">
+                <span id="pol-analysis-label">答案解析 / 避坑笔记</span>
+              </label>
+              <span class="text-[10px] font-bold text-rose-600 bg-rose-50 border border-rose-100 px-1.5 py-0.5 rounded-md">Markdown · 粘贴图片</span>
+              <button type="button" onclick="mdOpenToolbarPopover('pol-analysis','help',this)" title="查看全部快捷键与 Markdown 语法" class="px-1.5 py-0.5 rounded-md text-[11px] font-semibold text-slate-500 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 transition-colors">? 快捷键</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-0.5 bg-slate-100 rounded-lg p-0.5">
               <button type="button" id="pol-note-tab-edit" onclick="polNoteSwitchTab('edit')" class="md-tab-btn">✍️ 编辑</button>
               <button type="button" id="pol-note-tab-split" onclick="polNoteSwitchTab('split')" class="md-tab-btn">⇔ 分屏</button>
               <button type="button" id="pol-note-tab-preview" onclick="polNoteSwitchTab('preview')" class="md-tab-btn">👁️ 预览</button>
+              <button type="button" id="pol-note-sync-btn" onclick="mdToggleSyncScroll('pol-analysis')" class="md-tab-btn md-tab-active" title="分屏时编辑区与预览区同步滚动">⇅ 同步</button>
               <button type="button" id="pol-note-fullscreen-btn" onclick="toggleModalEditorFullscreen('politicsModalPanel','pol-note-fullscreen-btn')" class="md-tab-btn" title="放大写作空间">⛶ 放大</button>
             </div>
           </div>
-          <div id="pol-note-toolbar" class="flex flex-wrap items-center gap-1 mb-2.5">
+          <div id="pol-note-toolbar" class="flex flex-wrap items-center gap-1 mb-2">
+            <button type="button" onclick="mdOpenToolbarPopover('pol-analysis','heading',this)" title="标题 H1~H4（Ctrl+1~4）" class="md-tool font-bold">H ▾</button>
             <button type="button" onclick="polNoteWrapSel('**','**','关键词')" title="加粗 (Ctrl+B)" class="md-tool font-bold">B</button>
             <button type="button" onclick="polNoteWrapSel('*','*','斜体')" title="斜体 (Ctrl+I)" class="md-tool italic font-serif">I</button>
             <button type="button" onclick="polNoteWrapSel('==','==','重点考点')" title="荧光高亮 ==文字==（Ctrl+H）" class="md-tool md-tool-mark">高亮</button>
-            <button type="button" onclick="polNotePrefixLines('## ')" title="标题" class="md-tool font-bold">H</button>
+            <button type="button" onclick="polNoteWrapSel('~~','~~','删除文字')" title="删除线（Ctrl+Shift+S）" class="md-tool line-through">S</button>
+            <button type="button" onclick="polNoteWrapSel('`','`','代码')" title="行内代码（Ctrl+E）" class="md-tool font-mono text-[11px]">&lt;code&gt;</button>
+            <span class="w-px h-4 bg-slate-200 mx-0.5"></span>
             <button type="button" onclick="polNotePrefixLines('- ')" title="无序列表" class="md-tool">• 列表</button>
             <button type="button" onclick="polNotePrefixLines('', true)" title="有序列表" class="md-tool">1. 序号</button>
+            <button type="button" onclick="polNotePrefixLines('- [ ] ')" title="待办复选框" class="md-tool">☑ 任务</button>
             <button type="button" onclick="polNotePrefixLines('> ')" title="引用" class="md-tool">❝ 引用</button>
-            <button type="button" onclick="polNoteInsert('\n> [!WARN] 易错避坑\n> 写下易混干扰项或时间线陷阱...\n')" title="插入避坑框" class="md-tool">⚠️ 避坑框</button>
-            <button type="button" onclick="polNoteInsert('\n| 概念 / 会议 | 核心定位 / 帽子 | 易混点 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |\n')" title="插入对比表格" class="md-tool">▦ 对比表</button>
+            <button type="button" onclick="mdOpenToolbarPopover('pol-analysis','callout',this)" title="插入 TIP / WARN / KEY / NOTE 提示框" class="md-tool">💡 提示框 ▾</button>
+            <button type="button" onclick="polNoteInsert('\n---\n')" title="插入分隔线 ---" class="md-tool">— 分隔</button>
+            <span class="w-px h-4 bg-slate-200 mx-0.5"></span>
+            <button type="button" onclick="mdOpenToolbarPopover('pol-analysis','image',this)" title="在正文中插入图片（聚焦解析框时也可直接 Ctrl+V 贴图或拖入图片）" class="md-tool md-tool-img">🖼️ 插图 ▾</button>
+            <input type="file" id="pol-note-img-input" accept="image/*" multiple class="hidden" onchange="mdOnImageFileChange('pol-analysis', event)" />
+            <button type="button" id="pol-note-link-btn" onclick="mdOpenToolbarPopover('pol-analysis','link',this)" title="插入链接（Ctrl+K）" class="md-tool">🔗 链接</button>
+            <button type="button" onclick="mdOpenToolbarPopover('pol-analysis','table',this)" title="可视化插入对比表格" class="md-tool">▦ 表格 ▾</button>
+            <button type="button" onclick="mdOpenToolbarPopover('pol-analysis','code',this)" title="插入代码块" class="md-tool">{ } 代码 ▾</button>
             <span class="w-px h-4 bg-slate-200 mx-0.5"></span>
             <button type="button" onclick="openMathStudio('pol-analysis','formula')" title="打开公式编辑器" class="md-tool md-tool-accent">∫ 公式</button>
             <button type="button" onclick="openMathStudio('pol-analysis','symbols')" title="LaTeX 符号中文俗称速查" class="md-tool md-tool-accent">📖 符号</button>
           </div>
-          <div id="pol-note-flex" class="rec-note-flex">
-            <textarea id="pol-analysis" rows="10" onkeydown="polNoteKeydown(event)" oninput="polNoteLivePreview()" placeholder="记录为什么选错、干扰项怎么排除、核心帽子词/时间线对比...&#10;支持：==高亮==、**加粗**、- 列表、> [!WARN] 避坑框、对比表格"
-              class="rec-note-ta w-full px-4 py-3 rounded-xl border border-slate-200 text-sm leading-relaxed focus:border-rose-500 focus:ring-2 focus:ring-rose-500/15 outline-none resize-y"></textarea>
+          <div id="pol-note-images-bar" class="hidden md-images-bar mb-2"></div>
+          <div id="pol-note-flex" class="rec-note-flex relative">
+            <div id="pol-note-drop-overlay" class="md-drop-overlay">
+              <div class="text-center">
+                <div class="text-2xl mb-1">🖼️</div>
+                <div class="text-sm font-bold text-rose-700">松开鼠标，即可插入图片到解析笔记</div>
+              </div>
+            </div>
+            <div class="md-editor-pane">
+              <textarea id="pol-analysis" rows="10" onkeydown="polNoteKeydown(event)" oninput="polNoteLivePreview()" placeholder="记录为什么选错、干扰项怎么排除、核心帽子词/时间线对比…&#10;支持：==高亮==、**加粗**、- 列表、> [!WARN] 避坑框、对比表格；光标在本框内时可直接 Ctrl+V 或拖入图片插入正文"
+                class="rec-note-ta w-full h-full px-4 py-3 rounded-xl border border-slate-200 text-sm leading-relaxed focus:border-rose-500 focus:ring-2 focus:ring-rose-500/15 outline-none resize-y"></textarea>
+            </div>
+            <div id="pol-note-resizer" class="md-split-resizer hidden" title="左右拖动调整编辑与预览宽度"></div>
             <div id="pol-analysis-preview" class="hidden md-body rec-note-pv w-full px-5 py-4 rounded-xl border border-slate-200 bg-slate-50/60 text-sm text-slate-700 overflow-y-auto"></div>
           </div>
+          <div id="pol-note-status-bar" class="md-status-bar mt-1.5"></div>
         </div>
 
         <div id="pol-forget-history-wrap" class="hidden">
@@ -1244,10 +1368,11 @@
     </div>
   </div>
 
-  <!-- ==================== MODAL 10: 原题截图全屏灯箱 ==================== -->
+  <!-- ==================== MODAL 10: 原题截图 / 笔记插图全屏灯箱 ==================== -->
   <div id="politicsLightbox" class="modal-backdrop" style="z-index:160;" onclick="closePoliticsLightbox()">
     <div class="relative max-w-[92vw] max-h-[90vh] flex flex-col items-center gap-2" onclick="event.stopPropagation()">
-      <img id="politicsLightboxImg" alt="原题大图" class="max-w-[92vw] max-h-[84vh] rounded-2xl shadow-2xl bg-white border border-white/20 object-contain" />
+      <img id="politicsLightboxImg" alt="图片大图" class="max-w-[92vw] max-h-[82vh] rounded-2xl shadow-2xl bg-white border border-white/20 object-contain" />
+      <div id="imageLightboxCaption" class="hidden px-3.5 py-1 rounded-full bg-black/65 text-white text-xs max-w-[85vw] truncate"></div>
       <button onclick="closePoliticsLightbox()" class="btn-tactile px-4 py-1.5 rounded-full text-xs font-semibold bg-white/90 text-slate-800 hover:bg-white shadow">✕ 关闭预览 (Esc)</button>
     </div>
   </div>

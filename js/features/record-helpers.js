@@ -2,15 +2,74 @@
 // 由 408_v4.html 拆分而来：普通 <script> 加载（兼容 file:// 打开），函数与变量为全局共享
 
 // =========================================================================
-// 3.5 分页辅助 & 遗忘事件时间戳
+// 3.5 分页辅助、查询索引缓存、搜索防抖与遗忘事件时间戳
 // =========================================================================
-function renderPaginatedModule(mod) {
-  if (mod === 'politics') {
-    if (typeof renderPolitics === 'function') renderPolitics();
-  } else if (mod === 'papers') {
-    if (typeof renderPapers === 'function') renderPapers();
+const moduleQueryVersion = { math: 0, '408': 0, politics: 0, papers: 0, todos: 0, readings: 0 };
+const moduleQueryCache = {};
+const recordIndexMap = new WeakMap();
+
+function invalidateQueryCache(mod = null) {
+  if (mod) {
+    moduleQueryVersion[mod] = (moduleQueryVersion[mod] || 0) + 1;
+    delete moduleQueryCache[mod];
   } else {
-    renderRecords(mod);
+    Object.keys(moduleQueryVersion).forEach(k => {
+      moduleQueryVersion[k] = (moduleQueryVersion[k] || 0) + 1;
+      delete moduleQueryCache[k];
+    });
+  }
+}
+
+function getCachedQueryResult(mod, cacheKey, computeFn) {
+  const ver = moduleQueryVersion[mod] || 0;
+  const cur = moduleQueryCache[mod];
+  if (cur && cur.version === ver && cur.key === cacheKey) {
+    return cur.list;
+  }
+  const list = computeFn();
+  moduleQueryCache[mod] = { version: ver, key: cacheKey, list };
+  return list;
+}
+
+function getRecordIndex(mod, rec, buildFn) {
+  const ver = moduleQueryVersion[mod] || 0;
+  const hit = recordIndexMap.get(rec);
+  if (hit && hit.ver === ver) return hit;
+  const built = buildFn(rec);
+  built.ver = ver;
+  recordIndexMap.set(rec, built);
+  return built;
+}
+
+const searchDebounceTimers = {};
+let isSearchComposing = false;
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('compositionstart', (e) => {
+    if (e.target && e.target.tagName === 'INPUT') isSearchComposing = true;
+  });
+  document.addEventListener('compositionend', (e) => {
+    if (e.target && e.target.tagName === 'INPUT') {
+      isSearchComposing = false;
+      const id = e.target.id || '';
+      if (id === 'search-math') onRecordSearchInput('math', 0);
+      else if (id === 'search-408') onRecordSearchInput('408', 0);
+      else if (id === 'search-politics') onRecordSearchInput('politics', 0);
+      else if (id === 'search-paper') onRecordSearchInput('papers', 0);
+      else if (id === 'search-todo') onTodoSearchInput(0);
+      else if (id === 'reading-list-search' && typeof onReadingSearch === 'function') {
+        onReadingSearch(e.target.value, 0);
+      }
+    }
+  });
+}
+
+function renderPaginatedModule(mod, opts = {}) {
+  if (mod === 'politics') {
+    if (typeof renderPolitics === 'function') renderPolitics(null, opts);
+  } else if (mod === 'papers') {
+    if (typeof renderPapers === 'function') renderPapers(opts);
+  } else {
+    renderRecords(mod, null, opts);
   }
 }
 
@@ -28,7 +87,17 @@ function scrollPaginatedModuleTop(mod) {
 
 function onRecordFilterChange(mod) {
   if (pageState[mod]) pageState[mod].page = 1;
-  renderPaginatedModule(mod);
+  renderPaginatedModule(mod, { skipStats: true });
+}
+
+
+function onRecordSearchInput(mod, delay = 160) {
+  if (isSearchComposing) return;
+  clearTimeout(searchDebounceTimers[mod]);
+  searchDebounceTimers[mod] = setTimeout(() => {
+    if (pageState[mod]) pageState[mod].page = 1;
+    renderPaginatedModule(mod, { skipStats: true });
+  }, delay);
 }
 
 
@@ -36,7 +105,7 @@ function onRecordFilterChange(mod) {
 function gotoPage(mod, p) {
   if (!pageState[mod]) return;
   pageState[mod].page = Math.max(1, p);
-  renderPaginatedModule(mod);
+  renderPaginatedModule(mod, { skipStats: true });
   scrollPaginatedModuleTop(mod);
 }
 
@@ -47,7 +116,7 @@ function changePageSize(mod, size) {
   pageState[mod].size = normalizeCardPageSize(size);
   pageState[mod].page = 1;
   savePrefs();
-  renderPaginatedModule(mod);
+  renderPaginatedModule(mod, { skipStats: true });
 }
 
 
@@ -87,7 +156,7 @@ function renderPaginationBar(mod, total, totalPages, el) {
       }).join('')
     : '';
   el.innerHTML = `
-    <div class="flex flex-wrap items-center justify-between gap-3 bg-white/95 backdrop-blur border border-slate-200/90 rounded-2xl shadow-sm px-4 py-3">
+    <div class="flex flex-wrap items-center justify-between gap-3 bg-white/95 border border-slate-200/90 rounded-2xl shadow-sm px-4 py-3">
       <div class="flex items-center gap-2 text-sm text-slate-600">
         <span>每页</span>
         <select onchange="changePageSize('${mod}', this.value)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 text-sm focus:border-blue-500 outline-none">${sizeOpts}</select>

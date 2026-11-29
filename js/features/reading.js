@@ -663,19 +663,32 @@ function onReadingListFilterChange() {
 }
 
 // ---------- 左侧：文章列表 ----------
+function getReadingListMeta(r) {
+  const build = rec => {
+    const words = (rec.annotations || []).filter(a => a.kind === 'word').length;
+    const sents = (rec.annotations || []).length - words;
+    const paraTotal = getReadingParagraphs(rec.text).length;
+    const gistFilled = countFilledParaGists(rec);
+    const gistsText = Object.values(rec.paraNotes || {}).map(x => `${x.role || ''} ${x.gist || ''}`).join(' ');
+    const annText = (rec.annotations || []).map(a => `${a.quote || ''} ${a.meaning || ''} ${a.comment || ''}`).join(' ');
+    const haystack = `${rec.title || ''}\0${rec.source || ''}\0${rec.topic || ''}\0${rec.summary || ''}\0${rec.text || ''}\0${gistsText}\0${annText}`.toLowerCase();
+    return { words, sents, paraTotal, gistFilled, haystack };
+  };
+  return typeof getRecordIndex === 'function' ? getRecordIndex('readings', r, build) : build(r);
+}
+
 function renderReadingList() {
   const box = document.getElementById('reading-list');
   if (!box) return;
   const kw = readingSearch.trim().toLowerCase();
   const list = sortedReadings().filter(r => {
+    const meta = getReadingListMeta(r);
     if (readingListSourceFilter && (r.source || '').trim() !== readingListSourceFilter) return false;
     if (readingListStatusFilter === 'summarized' && !r.summary.trim()) return false;
     if (readingListStatusFilter === 'unsummarized' && r.summary.trim()) return false;
-    if (readingListStatusFilter === 'hasGist' && countFilledParaGists(r) === 0) return false;
+    if (readingListStatusFilter === 'hasGist' && meta.gistFilled === 0) return false;
     if (!kw) return true;
-    const gistsText = Object.values(r.paraNotes || {}).map(x => `${x.role || ''} ${x.gist || ''}`).join(' ');
-    return [r.title, r.source, r.topic, r.summary, r.text, gistsText].some(s => String(s || '').toLowerCase().includes(kw)) ||
-      r.annotations.some(a => (a.quote + a.meaning + a.comment).toLowerCase().includes(kw));
+    return meta.haystack.includes(kw);
   });
 
   const storeIds = new Set((readingStore || []).map(r => r.id));
@@ -692,10 +705,8 @@ function renderReadingList() {
   }
   box.innerHTML = missingBanner + list.map(r => {
     const active = r.id === readingCurrentId;
-    const words = r.annotations.filter(a => a.kind === 'word').length;
-    const sents = r.annotations.filter(a => a.kind !== 'word').length;
-    const paraTotal = getReadingParagraphs(r.text).length;
-    const gistFilled = countFilledParaGists(r);
+    const meta = getReadingListMeta(r);
+    const { words, sents, paraTotal, gistFilled } = meta;
     const acc = (r.correctCount !== '' && r.totalCount) ? `${r.correctCount}/${r.totalCount}` : '';
     return `
       <button onclick="selectReading('${r.id}')" class="w-full text-left px-3 py-2.5 rounded-xl border transition-all ${active ? 'bg-blue-50 border-blue-300 shadow-sm' : 'bg-white border-slate-200/80 hover:border-blue-200 hover:bg-slate-50'}">
@@ -732,9 +743,16 @@ function selectReading(id) {
   renderReadings();
 }
 
-function onReadingSearch(v) {
+function onReadingSearch(v, delay = 160) {
   readingSearch = v || '';
-  renderReadingList();
+  if (typeof isSearchComposing !== 'undefined' && isSearchComposing) return;
+  const timers = typeof searchDebounceTimers !== 'undefined' ? searchDebounceTimers : null;
+  if (timers) {
+    clearTimeout(timers.readings);
+    timers.readings = setTimeout(() => renderReadingList(), delay);
+  } else {
+    renderReadingList();
+  }
 }
 
 // ---------- 中间：段落卡片阅读器 + 段意笔记 + 全文总结 ----------

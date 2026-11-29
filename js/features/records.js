@@ -29,7 +29,7 @@ function renderStats(mod) {
   ];
 
   document.getElementById(`stats-${mod}`).innerHTML = cards.map((c, i) => `
-    <div class="stat-card bg-white/95 backdrop-blur border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-sm flex items-center justify-between" style="--stagger:${i}">
+    <div class="stat-card bg-white/95 border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-sm flex items-center justify-between" style="--stagger:${i}">
       <div>
         <div class="text-xs font-medium text-slate-500 mb-1">${c.label}</div>
         <div class="text-2xl sm:text-3xl font-extrabold ${c.color} tracking-tight">${c.value}</div>
@@ -40,43 +40,65 @@ function renderStats(mod) {
 }
 
 
-// 按科目/状态/关键词筛选并排序记录，返回当前页数据源
+// 按科目/状态/关键词筛选并排序记录，返回当前页数据源（预计算索引 + 结果缓存）
 function getFilteredRecords(mod) {
   const subjectVal = document.getElementById(`filter-subject-${mod}`).value;
   const statusVal = document.getElementById(`filter-status-${mod}`).value;
   const sortVal = document.getElementById(`sort-${mod}`).value;
   const kw = document.getElementById(`search-${mod}`).value.trim().toLowerCase();
+  const cacheKey = `${subjectVal}\0${statusVal}\0${sortVal}\0${kw}`;
 
-  let list = [...appData[mod].records];
-  if (subjectVal) list = list.filter(r => r.subject === subjectVal);
-  if (statusVal) list = list.filter(r => r.status === statusVal);
-  if (kw) {
-    list = list.filter(r =>
-      (r.topic || '').toLowerCase().includes(kw) ||
-      (r.source || '').toLowerCase().includes(kw) ||
-      (r.note || '').toLowerCase().includes(kw) ||
-      (r.subject || '').toLowerCase().includes(kw)
-    );
-  }
+  const compute = () => {
+    const src = appData[mod].records;
+    const list = [];
+    for (let i = 0; i < src.length; i++) {
+      const r = src[i];
+      if (subjectVal && r.subject !== subjectVal) continue;
+      if (statusVal && r.status !== statusVal) continue;
+      if (kw) {
+        const idx = getRecordIndex(mod, r, rec => ({
+          dateKey: slashToIso(rec.dateStr),
+          firstDateKey: slashToIso(rec.firstDateStr || rec.dateStr),
+          haystack: `${rec.topic || ''}\0${rec.source || ''}\0${rec.note || ''}\0${rec.subject || ''}`.toLowerCase()
+        }));
+        if (!idx.haystack.includes(kw)) continue;
+      }
+      list.push(r);
+    }
 
-  list.sort((a, b) => {
-    if (sortVal === 'forgetDesc') {
-      const diff = (b.forgetCount || 1) - (a.forgetCount || 1);
-      if (diff !== 0) return diff;
-      return slashToIso(b.dateStr).localeCompare(slashToIso(a.dateStr));
-    }
-    if (sortVal === 'dateDesc') {
-      return slashToIso(b.dateStr).localeCompare(slashToIso(a.dateStr)) || (b.createdAt || 0) - (a.createdAt || 0);
-    }
-    return slashToIso(b.firstDateStr || b.dateStr).localeCompare(slashToIso(a.firstDateStr || a.dateStr));
-  });
-  return list;
+    const getIdx = r => getRecordIndex(mod, r, rec => ({
+      dateKey: slashToIso(rec.dateStr),
+      firstDateKey: slashToIso(rec.firstDateStr || rec.dateStr),
+      haystack: `${rec.topic || ''}\0${rec.source || ''}\0${rec.note || ''}\0${rec.subject || ''}`.toLowerCase()
+    }));
+
+    list.sort((a, b) => {
+      if (sortVal === 'forgetDesc') {
+        const diff = (b.forgetCount || 1) - (a.forgetCount || 1);
+        if (diff !== 0) return diff;
+        const da = getIdx(a).dateKey, db = getIdx(b).dateKey;
+        return db < da ? -1 : (db > da ? 1 : 0);
+      }
+      if (sortVal === 'dateDesc') {
+        const da = getIdx(a).dateKey, db = getIdx(b).dateKey;
+        if (db !== da) return db < da ? -1 : 1;
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      }
+      const fa = getIdx(a).firstDateKey, fb = getIdx(b).firstDateKey;
+      return fb < fa ? -1 : (fb > fa ? 1 : 0);
+    });
+    return list;
+  };
+
+  return typeof getCachedQueryResult === 'function'
+    ? getCachedQueryResult(mod, cacheKey, compute)
+    : compute();
 }
 
 
 // 渲染数学/408 记录区：统计卡 + 卡片或表格视图 + 分页
-function renderRecords(mod, popRecordId = null) {
-  renderStats(mod);
+function renderRecords(mod, popRecordId = null, opts = {}) {
+  if (!opts || !opts.skipStats) renderStats(mod);
   updateViewModeButtons(mod);
   const list = getFilteredRecords(mod);
   const container = document.getElementById(`records-container-${mod}`);
@@ -122,7 +144,7 @@ function renderRecords(mod, popRecordId = null) {
       const popClass = popRecordId === r.id ? 'animate-pop' : '';
 
       return `
-        <article class="k-card ${accentClass} cursor-pointer flex flex-col gap-3.5" data-mod="${mod}" data-rid="${r.id}" onclick="cardClick(event,'${mod}','${r.id}')" style="--stagger:${idx}" title="点击卡片查看完整详情">
+        <article class="k-card ${accentClass} cursor-pointer flex flex-col gap-3.5" data-mod="${mod}" data-rid="${r.id}" onclick="cardClick(event,'${mod}','${r.id}')" style="--stagger:${Math.min(idx, 5)}" title="点击卡片查看完整详情">
           <!-- Top Row: 科目 / 错误类型 / 来源 / 状态选择器 -->
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-2">
@@ -252,8 +274,9 @@ function renderRecords(mod, popRecordId = null) {
         </div>
       </div>`;
   }
-  // 渲染卡片/表格内的数学公式并标记超长预览
+  // 渲染卡片/表格内的数学公式、本地插图并标记超长预览
   renderMathIn(container);
+  if (typeof hydrateMarkdownImages === 'function') hydrateMarkdownImages(container);
   markNoteOverflows(container);
 }
 
@@ -267,6 +290,7 @@ async function incrementForget(mod, id) {
   if (!Array.isArray(rec.forgetEvents)) rec.forgetEvents = [];
   rec.forgetEvents.push(Date.now());
   if (rec.status === '已掌握') rec.status = '复习中';
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache(mod);
   await persistModule(mod, true);
   renderRecords(mod, id);
   showToast(`「${rec.topic}」遗忘次数 +1（当前 ${rec.forgetCount} 次）`, 'info');
@@ -278,6 +302,7 @@ async function changeRecordStatus(mod, id, newStatus) {
   const rec = appData[mod].records.find(r => r.id === id);
   if (!rec) return;
   rec.status = newStatus;
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache(mod);
   await persistModule(mod, true);
   renderRecords(mod);
 }
@@ -297,6 +322,7 @@ async function deleteRecord(mod, id) {
 
   await createSnapshot(`删除薄弱点前备份`);
   appData[mod].records = appData[mod].records.filter(r => r.id !== id);
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache(mod);
   await persistModule(mod, true);
   renderRecords(mod);
   showToast('已删除记录（可通过历史快照恢复）', 'info');
@@ -308,9 +334,12 @@ async function pushRecordToTodo(mod, id) {
   const rec = appData[mod].records.find(r => r.id === id);
   if (!rec) return;
   const cat = mod === 'math' ? '数学' : '408';
+  const dateStr = todayISO();
   appData.todos.push({
     id: genId('todo'),
-    dateStr: todayISO(),
+    dateStr,
+    firstDateStr: dateStr,
+    postponeCount: 0,
     title: `复习【${rec.subject}】${rec.topic}`,
     category: cat,
     priority: (rec.forgetCount || 1) >= 3 ? '高' : '中',
@@ -318,8 +347,13 @@ async function pushRecordToTodo(mod, id) {
     note: rec.note || `来源：${rec.source || '薄弱点追踪'}`,
     createdAt: Date.now()
   });
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('todos');
   await persistModule('todos', true);
-  renderTodos();
+  if (typeof refreshTabOrMarkDirty === 'function') {
+    refreshTabOrMarkDirty('todo', () => renderTodos());
+  } else {
+    renderTodos();
+  }
   showToast(`已将「${rec.topic}」加入今日待办`, 'success');
 }
 
@@ -365,8 +399,14 @@ function bindRecordDraftAutoSave() {
   const modal = document.getElementById('recordModal');
   if (!modal) return;
   recordDraftListenerBound = true;
-  modal.addEventListener('input', scheduleRecordDraftSave);
-  modal.addEventListener('change', scheduleRecordDraftSave);
+  modal.addEventListener('input', () => {
+    scheduleRecordDraftSave();
+    if (typeof updateRecordMetaSummary === 'function') updateRecordMetaSummary();
+  });
+  modal.addEventListener('change', () => {
+    scheduleRecordDraftSave();
+    if (typeof updateRecordMetaSummary === 'function') updateRecordMetaSummary();
+  });
 }
 
 function restoreRecordDraft() {
@@ -385,6 +425,8 @@ function restoreRecordDraft() {
   if (p.date) document.getElementById('rec-date').value = p.date;
   document.getElementById('rec-note').value = p.note || '';
   if (typeof recNoteRefreshPreview === 'function') recNoteRefreshPreview();
+  if (typeof mdUpdateEditorUi === 'function') mdUpdateEditorUi('rec-note');
+  if (typeof updateRecordMetaSummary === 'function') updateRecordMetaSummary();
   const banner = document.getElementById('rec-draft-banner');
   if (banner) banner.classList.add('hidden');
   showToast('已恢复上次未保存的草稿', 'success');
@@ -401,11 +443,16 @@ function dismissRecordDraft() {
 // 打开“新增/编辑薄弱点”弹窗并回填字段
 function openRecordModal(mod, id = '') {
   bindRecordDraftAutoSave();
+  if (typeof mdInitEditor === 'function') mdInitEditor('rec-note');
+  if (typeof mdSessionAssetMap !== 'undefined' && mdSessionAssetMap['rec-note']) {
+    mdSessionAssetMap['rec-note'].clear();
+  }
   document.getElementById('rec-module').value = mod;
   document.getElementById('rec-id').value = id;
   if (typeof toggleModalEditorFullscreen === 'function') {
     toggleModalEditorFullscreen('recordModalPanel', 'rec-note-fullscreen-btn', false);
   }
+  if (typeof toggleRecordMetaCollapsed === 'function') toggleRecordMetaCollapsed(false);
   recNoteSwitchTab('split'); // 每次打开备注编辑器都回到「分屏实时渲染」
 
   const subSel = document.getElementById('rec-subject');
@@ -435,6 +482,9 @@ function openRecordModal(mod, id = '') {
     document.getElementById('rec-note').value = '';
     document.getElementById('rec-forget-history-wrap').classList.add('hidden');
   }
+  recNoteRefreshPreview();
+  if (typeof mdUpdateEditorUi === 'function') mdUpdateEditorUi('rec-note');
+  if (typeof updateRecordMetaSummary === 'function') updateRecordMetaSummary();
   recordModalInitialSnap = JSON.stringify(getRecordModalSnapshot());
 
   // 检查是否存在上次未保存草稿
@@ -451,7 +501,7 @@ function openRecordModal(mod, id = '') {
   }
 
   document.getElementById('recordModal').classList.add('open');
-  setTimeout(() => document.getElementById('rec-topic').focus(), 100);
+  setTimeout(() => document.getElementById(id ? 'rec-note' : 'rec-topic').focus(), 100);
 }
 
 
@@ -459,11 +509,15 @@ function openRecordModal(mod, id = '') {
 async function closeRecordModal(force = false) {
   const modal = document.getElementById('recordModal');
   if (!modal || !modal.classList.contains('open')) return;
+  if (typeof mdCloseToolbarPopover === 'function') mdCloseToolbarPopover();
   const curSnap = getRecordModalSnapshot();
   if (!force && JSON.stringify(curSnap) !== recordModalInitialSnap) {
     const ok = await confirmDiscardEdits('薄弱点编辑');
     if (!ok) return;
     clearEditorDraft(getRecordDraftKey(curSnap.mod, curSnap.id));
+    if (typeof cleanupUnusedSessionAssets === 'function') {
+      await cleanupUnusedSessionAssets('rec-note');
+    }
   }
   clearTimeout(recordDraftTimer);
   if (typeof toggleModalEditorFullscreen === 'function') {
@@ -479,7 +533,9 @@ async function saveRecordModal() {
   const id = document.getElementById('rec-id').value;
   const topic = document.getElementById('rec-topic').value.trim();
   if (!topic) {
+    if (typeof toggleRecordMetaCollapsed === 'function') toggleRecordMetaCollapsed(false);
     showToast('请填写知识点或题目名称', 'warning');
+    document.getElementById('rec-topic')?.focus();
     return;
   }
 
@@ -516,8 +572,12 @@ async function saveRecordModal() {
     });
   }
 
+  if (typeof cleanupUnusedSessionAssets === 'function') {
+    await cleanupUnusedSessionAssets('rec-note');
+  }
   clearEditorDraft(getRecordDraftKey(mod, id));
   await closeRecordModal(true);
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache(mod);
   await persistModule(mod, true);
   renderRecords(mod);
   showToast(id ? '已更新薄弱点记录' : '已添加新的薄弱点', 'success');

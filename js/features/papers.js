@@ -36,7 +36,7 @@ function renderPaperStats() {
     { label: '错误题总数', value: errTotal, color: 'text-rose-600', bg: 'bg-rose-50', icon: '❌' }
   ];
   document.getElementById('stats-paper').innerHTML = cards.map((c, i) => `
-    <div class="stat-card bg-white/95 backdrop-blur border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-sm flex items-center justify-between" style="--stagger:${i}">
+    <div class="stat-card bg-white/95 border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-sm flex items-center justify-between" style="--stagger:${i}">
       <div>
         <div class="text-xs font-medium text-slate-500 mb-1">${c.label}</div>
         <div class="text-2xl sm:text-3xl font-extrabold ${c.color} tracking-tight">${c.value}</div>
@@ -48,31 +48,49 @@ function renderPaperStats() {
 
 
 
-// 按科目/分类/关键词筛选并排序套卷
+// 按科目/分类/关键词筛选并排序套卷（预计算索引 + 结果缓存）
 function getFilteredPapers() {
   const modVal = document.getElementById('filter-paper-mod').value;
   const catVal = document.getElementById('filter-paper-cat').value;
   const sortVal = document.getElementById('sort-paper').value;
   const kw = document.getElementById('search-paper').value.trim().toLowerCase();
+  const cacheKey = `${modVal}\0${catVal}\0${sortVal}\0${kw}`;
 
-  let list = [...appData.papers];
-  if (modVal) list = list.filter(p => p.mod === modVal);
-  if (catVal) list = list.filter(p => p.category === catVal);
-  if (kw) {
-    list = list.filter(p =>
-      (p.name || '').toLowerCase().includes(kw) ||
-      (p.category || '').toLowerCase().includes(kw) ||
-      (p.series || '').toLowerCase().includes(kw) ||
-      (p.note || '').toLowerCase().includes(kw) ||
-      (p.errors || []).some(e => (e.point || '').toLowerCase().includes(kw) || (e.qno || '').toLowerCase().includes(kw))
-    );
-  }
-  list.sort((a, b) => {
-    if (sortVal === 'scoreDesc') return paperTotal(b) - paperTotal(a) || slashToIso(b.dateStr).localeCompare(slashToIso(a.dateStr));
-    if (sortVal === 'scoreAsc') return paperTotal(a) - paperTotal(b) || slashToIso(b.dateStr).localeCompare(slashToIso(a.dateStr));
-    return slashToIso(b.dateStr).localeCompare(slashToIso(a.dateStr)) || (b.createdAt || 0) - (a.createdAt || 0);
-  });
-  return list;
+  const compute = () => {
+    const buildIdx = p => ({
+      dateKey: slashToIso(p.dateStr),
+      total: paperTotal(p),
+      haystack: `${p.name || ''}\0${p.category || ''}\0${p.series || ''}\0${p.note || ''}\0${(p.errors || []).map(e => `${e.point || ''}\0${e.qno || ''}`).join('\0')}`.toLowerCase()
+    });
+    const src = appData.papers;
+    const list = [];
+    for (let i = 0; i < src.length; i++) {
+      const p = src[i];
+      if (modVal && p.mod !== modVal) continue;
+      if (catVal && p.category !== catVal) continue;
+      if (kw && !getRecordIndex('papers', p, buildIdx).haystack.includes(kw)) continue;
+      list.push(p);
+    }
+    list.sort((a, b) => {
+      const ia = getRecordIndex('papers', a, buildIdx);
+      const ib = getRecordIndex('papers', b, buildIdx);
+      if (sortVal === 'scoreDesc') {
+        if (ib.total !== ia.total) return ib.total - ia.total;
+        return ib.dateKey < ia.dateKey ? -1 : (ib.dateKey > ia.dateKey ? 1 : 0);
+      }
+      if (sortVal === 'scoreAsc') {
+        if (ia.total !== ib.total) return ia.total - ib.total;
+        return ib.dateKey < ia.dateKey ? -1 : (ib.dateKey > ia.dateKey ? 1 : 0);
+      }
+      if (ib.dateKey !== ia.dateKey) return ib.dateKey < ia.dateKey ? -1 : 1;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+    return list;
+  };
+
+  return typeof getCachedQueryResult === 'function'
+    ? getCachedQueryResult('papers', cacheKey, compute)
+    : compute();
 }
 
 
@@ -107,7 +125,7 @@ function paperCardHtml(p, idx) {
   // 统一固定高度：备注 1 行、错误题最多 PAPER_CARD_MAX_ERRORS 条，完整内容点击卡片查看详情
   return `
     <article onclick="openPaperDetail('${p.id}')" title="点击查看详情"
-      class="group cursor-pointer select-none h-[410px] overflow-hidden bg-white/95 backdrop-blur border border-slate-200/80 rounded-2xl shadow-sm hover:shadow-md hover:border-blue-200 transition p-5 flex flex-col gap-3" style="--stagger:${idx}">
+      class="group cursor-pointer select-none h-[410px] overflow-hidden bg-white/95 border border-slate-200/80 rounded-2xl shadow-sm hover:shadow-md hover:border-blue-200 transition p-5 flex flex-col gap-3" style="--stagger:${Math.min(idx, 5)}">
       ${paperHeaderHtml(p, modBadge, modLabel)}
 
       <h3 class="text-[19px] font-bold text-slate-900 leading-[1.4] tracking-tight truncate shrink-0" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</h3>
@@ -232,9 +250,11 @@ function editPaperFromDetail() {
 
 
 // 渲染套卷页：统计卡 + 筛选后的套卷列表 + 分页（平均分图表已移到「统计」页）
-function renderPapers() {
-  populatePaperCatFilter();
-  renderPaperStats();
+function renderPapers(opts = {}) {
+  if (!opts || !opts.skipStats) {
+    populatePaperCatFilter();
+    renderPaperStats();
+  }
   const list = getFilteredPapers();
   const container = document.getElementById('papers-container');
   const pagEl = document.getElementById('pagination-papers');
@@ -445,6 +465,8 @@ async function savePaperModal() {
     pageState.papers.page = 1;
   }
   await closePaperModal(true);
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('papers');
+  if (typeof markTabDirty === 'function') markTabDirty('stat');
   await persistModule('papers', true);
   renderPapers();
   updateTabCounts();
@@ -465,6 +487,8 @@ async function deletePaper(id) {
   if (!ok) return;
   await createSnapshot('删除套卷前备份');
   appData.papers = appData.papers.filter(x => x.id !== id);
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('papers');
+  if (typeof markTabDirty === 'function') markTabDirty('stat');
   await persistModule('papers', true);
   renderPapers();
   updateTabCounts();
@@ -497,8 +521,16 @@ async function pushErrorToTracker(paperId, errId) {
     createdAt: Date.now()
   });
   err.addedToTracker = true;
+  if (typeof invalidateQueryCache === 'function') {
+    invalidateQueryCache('papers');
+    invalidateQueryCache(mod);
+  }
   await persistModules(['papers', mod], true);
-  renderRecords(mod);
+  if (typeof refreshTabOrMarkDirty === 'function') {
+    refreshTabOrMarkDirty(mod, () => renderRecords(mod));
+  } else {
+    renderRecords(mod);
+  }
   renderPapers();
   if (currentPaperDetailId === paperId) openPaperDetail(paperId);
   updateTabCounts();

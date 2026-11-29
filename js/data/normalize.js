@@ -123,16 +123,24 @@ function normalizeTodosModule(raw) {
   const unwrapped = raw && typeof raw === 'object' && !Array.isArray(raw)
     ? (Array.isArray(raw.data) ? raw.data : (Array.isArray(raw.items) ? raw.items : (Array.isArray(raw.todos) ? raw.todos : [])))
     : (Array.isArray(raw) ? raw : []);
-  return unwrapped.map(t => ({
-    id: t.id || genId('todo'),
-    dateStr: slashToIso(t.dateStr || todayISO()),
-    title: t.title || '',
-    category: t.category || '综合',
-    priority: t.priority || '中',
-    completed: Boolean(t.completed),
-    note: t.note || '',
-    createdAt: t.createdAt || Date.now()
-  }));
+  return unwrapped.map(t => {
+    const item = t && typeof t === 'object' ? t : {};
+    const dateStr = slashToIso(item.dateStr || todayISO());
+    const firstDateStr = slashToIso(item.firstDateStr || dateStr);
+    const postponeCount = Math.max(0, parseInt(item.postponeCount, 10) || 0);
+    return {
+      id: item.id || genId('todo'),
+      dateStr,
+      firstDateStr,
+      postponeCount,
+      title: item.title || '',
+      category: item.category || '综合',
+      priority: ['高', '中', '低'].includes(item.priority) ? item.priority : '中',
+      completed: Boolean(item.completed),
+      note: item.note || '',
+      createdAt: item.createdAt || Date.now()
+    };
+  });
 }
 
 function normalizePapersModule(raw) {

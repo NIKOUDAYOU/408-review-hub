@@ -28,11 +28,21 @@ function loadPrefs() {
       if (typeof p.fontPreset === 'string' && p.fontPreset) {
         fontPreset = p.fontPreset;
       }
+      if (typeof p.fontScale === 'number' && isFinite(p.fontScale)) {
+        fontScale = Math.min(1.25, Math.max(0.85, Math.round(p.fontScale * 100) / 100));
+      }
+      if (typeof p.fontWeight === 'number' && isFinite(p.fontWeight)) {
+        fontWeight = Math.min(600, Math.max(300, Math.round(p.fontWeight)));
+      }
     }
   } catch {}
   const toggle = document.getElementById('autoSyncToggle');
   if (toggle) toggle.checked = autoSyncEnabled;
-  if (typeof applyFontPreset === 'function') applyFontPreset(fontPreset);
+  if (typeof applyFontSettings === 'function') {
+    applyFontSettings(fontPreset, fontScale, fontWeight);
+  } else if (typeof applyFontPreset === 'function') {
+    applyFontPreset(fontPreset);
+  }
 }
 
 function savePrefs() {
@@ -45,6 +55,8 @@ function savePrefs() {
       viewModes,
       autoSyncEnabled,
       fontPreset,
+      fontScale,
+      fontWeight,
       pageSizes
     }));
   } catch {}
@@ -91,6 +103,7 @@ function setModuleData(key, raw) {
       if (typeof syncReadingIndexToAppData === 'function') syncReadingIndexToAppData();
       break;
   }
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache(key);
 }
 
 function getModuleCount(key) {
@@ -508,12 +521,62 @@ async function syncAllAssetsToBoundDir() {
   }
 }
 
+// 从 Markdown 文本中提取所有引用的本地图片资产 ID (asset:<id>)
+function extractMarkdownAssetIds(text, outSet = new Set()) {
+  const str = String(text || '');
+  if (!str.includes('asset:')) return outSet;
+  const re = /asset:([a-zA-Z0-9._-]+)/g;
+  let m;
+  while ((m = re.exec(str)) !== null) {
+    if (m[1]) outSet.add(m[1]);
+  }
+  return outSet;
+}
+
+// 收集当前内存各模块引用的全部图片资产 ID（涵盖 Markdown 插图与政治原题截图）
+function collectAllReferencedAssetIds(onlyMod = null) {
+  const ids = new Set();
+  const want = (k) => !onlyMod || onlyMod === k;
+
+  if (want('math') && appData.math && Array.isArray(appData.math.records)) {
+    appData.math.records.forEach(r => { if (r && r.note) extractMarkdownAssetIds(r.note, ids); });
+  }
+  if (want('408') && appData['408'] && Array.isArray(appData['408'].records)) {
+    appData['408'].records.forEach(r => { if (r && r.note) extractMarkdownAssetIds(r.note, ids); });
+  }
+  if (want('politics') && appData.politics && Array.isArray(appData.politics.records)) {
+    appData.politics.records.forEach(r => {
+      if (!r) return;
+      if (r.imageId) ids.add(r.imageId);
+      if (r.analysis) extractMarkdownAssetIds(r.analysis, ids);
+      if (r.stem) extractMarkdownAssetIds(r.stem, ids);
+    });
+  }
+  if (want('papers') && Array.isArray(appData.papers)) {
+    appData.papers.forEach(p => {
+      if (!p) return;
+      if (p.note) extractMarkdownAssetIds(p.note, ids);
+      if (Array.isArray(p.errors)) p.errors.forEach(e => { if (e && e.point) extractMarkdownAssetIds(e.point, ids); });
+    });
+  }
+  if (want('todos') && Array.isArray(appData.todos)) {
+    appData.todos.forEach(t => { if (t && t.note) extractMarkdownAssetIds(t.note, ids); });
+  }
+  if (want('readings') && typeof readingStore !== 'undefined' && Array.isArray(readingStore)) {
+    readingStore.forEach(r => {
+      if (!r) return;
+      if (r.summary) extractMarkdownAssetIds(r.summary, ids);
+      if (Array.isArray(r.annotations)) {
+        r.annotations.forEach(a => { if (a && a.comment) extractMarkdownAssetIds(a.comment, ids); });
+      }
+    });
+  }
+  return ids;
+}
+
 async function pullMissingAssetsFromBoundDir() {
   if (!dirHandle) return;
-  const neededIds = new Set();
-  if (appData.politics && Array.isArray(appData.politics.records)) {
-    appData.politics.records.forEach(r => { if (r.imageId) neededIds.add(r.imageId); });
-  }
+  const neededIds = collectAllReferencedAssetIds();
   for (const id of neededIds) {
     const existing = await idbGetAsset(id);
     if (!existing) {
@@ -535,6 +598,9 @@ async function persistModules(keys, silent = false) {
   appData.version = STORAGE_SCHEMA_VERSION;
   if (validKeys.includes('readings') && typeof syncReadingIndexToAppData === 'function') {
     syncReadingIndexToAppData();
+  }
+  if (typeof invalidateQueryCache === 'function') {
+    validKeys.forEach(k => invalidateQueryCache(k));
   }
 
   // Tier 1: 仅将变动模块写入 IndexedDB `modules` 仓库 + 对应 localStorage 独立 Key
@@ -901,10 +967,9 @@ function dataURLToBlob(dataUrl) {
   return new Blob([arr], { type: mime });
 }
 
-async function collectReferencedAssetsAsDataUrls() {
+async function collectReferencedAssetsAsDataUrls(onlyMod = null) {
   const map = {};
-  const records = (appData.politics && appData.politics.records) || [];
-  const ids = [...new Set(records.map(r => r.imageId).filter(Boolean))];
+  const ids = [...collectAllReferencedAssetIds(onlyMod)];
   for (const id of ids) {
     let asset = await idbGetAsset(id);
     if (!asset && dirHandle) asset = await readAssetFromBoundDir(id);
@@ -1065,10 +1130,8 @@ async function exportModuleJson(modKey) {
   const def = getModuleMetaDef(modKey);
   if (!def) return;
   const payload = buildModuleEnvelope(modKey);
-  if (modKey === 'politics') {
-    const assets = await collectReferencedAssetsAsDataUrls();
-    if (Object.keys(assets).length) payload._assets = assets;
-  }
+  const assets = await collectReferencedAssetsAsDataUrls(modKey);
+  if (Object.keys(assets).length) payload._assets = assets;
   downloadJsonFile(payload, def.file);
   showToast(`已导出「${def.label}」独立文件：${def.file}`, 'success');
 }
@@ -1140,17 +1203,15 @@ async function forceSyncAllToDir() {
 
 async function cleanupOrphanAssets() {
   const allAssets = await idbGetAllAssets();
-  const usedIds = new Set(
-    ((appData.politics && appData.politics.records) || []).map(r => r.imageId).filter(Boolean)
-  );
+  const usedIds = collectAllReferencedAssetIds();
   const orphans = allAssets.filter(a => a && a.id && !usedIds.has(a.id));
   if (!orphans.length) {
-    showToast('没有未引用的孤立截图，存储很干净 ✨', 'info');
+    showToast('没有未引用的孤立图片，存储很干净 ✨', 'info');
     return;
   }
   const ok = await showConfirm({
-    title: '清理未引用截图',
-    message: `检测到 ${orphans.length} 张未被任何政治错题引用的截图（共 ${formatBytes(orphans.reduce((s, a) => s + (a.size || 0), 0))}），确认清理吗？`,
+    title: '清理未引用图片',
+    message: `检测到 ${orphans.length} 张未被任何笔记插图或政治错题引用的图片（共 ${formatBytes(orphans.reduce((s, a) => s + (a.size || 0), 0))}），确认清理吗？`,
     okText: '确认清理',
     danger: true
   });
@@ -1160,7 +1221,7 @@ async function cleanupOrphanAssets() {
     if (dirHandle) await deleteAssetFromBoundDir(a.id);
   }
   await renderStorageModalBody();
-  showToast(`已清理 ${orphans.length} 张未引用截图`, 'success');
+  showToast(`已清理 ${orphans.length} 张未引用图片`, 'success');
 }
 
 async function renderStorageModalBody() {
@@ -1170,9 +1231,7 @@ async function renderStorageModalBody() {
   ensureModuleMetaDefaults();
   const allAssets = await idbGetAllAssets();
   const assetBytes = allAssets.reduce((sum, a) => sum + (a.size || (a.blob ? a.blob.size : 0)), 0);
-  const usedAssetIds = new Set(
-    ((appData.politics && appData.politics.records) || []).map(r => r.imageId).filter(Boolean)
-  );
+  const usedAssetIds = collectAllReferencedAssetIds();
   const orphanCount = allAssets.filter(a => a && a.id && !usedAssetIds.has(a.id)).length;
 
   let dirStatusHtml = '';
@@ -1274,12 +1333,12 @@ async function renderStorageModalBody() {
       <div class="flex items-center gap-2.5 text-slate-600">
         <span class="text-base">🖼️</span>
         <div>
-          <span class="font-bold text-slate-800">原题截图资产库</span>
+          <span class="font-bold text-slate-800">图片资产库（笔记插图 & 原题截图）</span>
           <span class="ml-1.5 font-mono text-[11px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500">assets/</span>
           <span class="ml-2">已存 <b>${allAssets.length}</b> 张 · 占用 <b>${formatBytes(assetBytes)}</b>${orphanCount ? ` · <span class="text-amber-600 font-semibold">${orphanCount} 张未引用</span>` : ''}</span>
         </div>
       </div>
-      <button onclick="cleanupOrphanAssets()" class="btn-tactile px-3 py-1.5 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200">🧹 清理未引用截图</button>
+      <button onclick="cleanupOrphanAssets()" class="btn-tactile px-3 py-1.5 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200">🧹 清理未引用图片</button>
     </div>
   `;
 }

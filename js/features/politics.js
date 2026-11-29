@@ -12,7 +12,7 @@ const POLITICS_SUBJECT_STYLES = {
 
 let politicsQuizMode = false;   // 全局「🙈 自测重做」模式开关
 const politicsQuizState = {};   // { [id]: { active, selected: [], submitted, isCorrect, revealed } }
-const politicsImageUrlCache = {}; // { [imageId]: objectUrl }
+const politicsImageUrlCache = window.mdAssetUrlCache || (window.mdAssetUrlCache = {}); // 与 Markdown 插图共用对象URL缓存
 
 // 弹窗草稿态
 let politicsDraftKind = 'choice'; // 'choice' | 'knowledge'
@@ -20,7 +20,6 @@ let politicsDraftOptions = [];
 let politicsDraftWrong = [];
 let politicsDraftCorrect = [];
 let politicsDraftImage = { mode: 'keep', existingId: '', blob: null, previewUrl: '', mime: '', size: 0 };
-let polPreviewTimer = null;
 let politicsViewerCtx = null;
 
 // =========================================================================
@@ -71,7 +70,7 @@ function renderPoliticsStats() {
   ];
 
   container.innerHTML = cards.map((c, i) => `
-    <div class="stat-card bg-white/95 backdrop-blur border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-sm flex items-center justify-between" style="--stagger:${i}">
+    <div class="stat-card bg-white/95 border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-sm flex items-center justify-between" style="--stagger:${i}">
       <div class="min-w-0 pr-2">
         <div class="text-xs font-medium text-slate-500 mb-1 truncate" title="${escapeHtml(c.label)}">${escapeHtml(c.label)}</div>
         <div class="text-2xl sm:text-3xl font-extrabold ${c.color} tracking-tight tabular-nums">${c.value}</div>
@@ -82,52 +81,70 @@ function renderPoliticsStats() {
 }
 
 // =========================================================================
-// 2. 筛选、排序与全局自测模式切换
+// 2. 筛选、排序与全局自测模式切换（预计算索引 + 结果缓存）
 // =========================================================================
+function buildPoliticsRecordIndex(r) {
+  const optStr = (r.options || []).map(o => `${o.key} ${o.text}`).join(' ');
+  return {
+    dateKey: slashToIso(r.dateStr),
+    firstDateKey: slashToIso(r.firstDateStr || r.dateStr),
+    haystack: `${r.topic || ''}\0${r.stem || ''}\0${optStr}\0${r.analysis || ''}\0${r.source || ''}\0${r.errorReason || ''}\0${r.subject || ''}`.toLowerCase()
+  };
+}
+
 function getFilteredPoliticsRecords() {
   const subjectVal = (document.getElementById('filter-subject-politics')?.value) || '';
   const kindVal = (document.getElementById('filter-kind-politics')?.value) || '';
   const statusVal = (document.getElementById('filter-status-politics')?.value) || '';
   const sortVal = (document.getElementById('sort-politics')?.value) || 'forgetDesc';
   const kw = (document.getElementById('search-politics')?.value || '').trim().toLowerCase();
+  const cacheKey = `${subjectVal}\0${kindVal}\0${statusVal}\0${sortVal}\0${kw}`;
 
-  let list = [...getPoliticsRecords()];
-  if (subjectVal) list = list.filter(r => r.subject === subjectVal);
-  if (kindVal === 'single') list = list.filter(r => r.cardKind === 'choice' && r.questionType !== 'multi');
-  else if (kindVal === 'multi') list = list.filter(r => r.cardKind === 'choice' && r.questionType === 'multi');
-  else if (kindVal === 'knowledge') list = list.filter(r => r.cardKind === 'knowledge');
-  if (statusVal) list = list.filter(r => r.status === statusVal);
-  if (kw) {
-    list = list.filter(r => {
-      const optStr = (r.options || []).map(o => `${o.key} ${o.text}`).join(' ').toLowerCase();
-      return (r.topic || '').toLowerCase().includes(kw) ||
-        (r.stem || '').toLowerCase().includes(kw) ||
-        optStr.includes(kw) ||
-        (r.analysis || '').toLowerCase().includes(kw) ||
-        (r.source || '').toLowerCase().includes(kw) ||
-        (r.errorReason || '').toLowerCase().includes(kw) ||
-        (r.subject || '').toLowerCase().includes(kw);
+  const compute = () => {
+    const src = getPoliticsRecords();
+    const list = [];
+    const getIdx = r => (typeof getRecordIndex === 'function')
+      ? getRecordIndex('politics', r, buildPoliticsRecordIndex)
+      : buildPoliticsRecordIndex(r);
+
+    for (let i = 0; i < src.length; i++) {
+      const r = src[i];
+      if (subjectVal && r.subject !== subjectVal) continue;
+      if (kindVal === 'single' && !(r.cardKind === 'choice' && r.questionType !== 'multi')) continue;
+      if (kindVal === 'multi' && !(r.cardKind === 'choice' && r.questionType === 'multi')) continue;
+      if (kindVal === 'knowledge' && r.cardKind !== 'knowledge') continue;
+      if (statusVal && r.status !== statusVal) continue;
+      if (kw && !getIdx(r).haystack.includes(kw)) continue;
+      list.push(r);
+    }
+
+    list.sort((a, b) => {
+      if (sortVal === 'forgetDesc') {
+        const diff = (b.forgetCount || 1) - (a.forgetCount || 1);
+        if (diff !== 0) return diff;
+        const da = getIdx(a).dateKey, db = getIdx(b).dateKey;
+        return db < da ? -1 : (db > da ? 1 : 0);
+      }
+      if (sortVal === 'dateDesc') {
+        const da = getIdx(a).dateKey, db = getIdx(b).dateKey;
+        if (db !== da) return db < da ? -1 : 1;
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      }
+      if (sortVal === 'accuracyAsc') {
+        const rateA = a.practiceCount > 0 ? a.practiceCorrectCount / a.practiceCount : -1;
+        const rateB = b.practiceCount > 0 ? b.practiceCorrectCount / b.practiceCount : -1;
+        if (rateA !== rateB) return rateA - rateB;
+        return (b.forgetCount || 1) - (a.forgetCount || 1);
+      }
+      const fa = getIdx(a).firstDateKey, fb = getIdx(b).firstDateKey;
+      return fb < fa ? -1 : (fb > fa ? 1 : 0);
     });
-  }
+    return list;
+  };
 
-  list.sort((a, b) => {
-    if (sortVal === 'forgetDesc') {
-      const diff = (b.forgetCount || 1) - (a.forgetCount || 1);
-      if (diff !== 0) return diff;
-      return slashToIso(b.dateStr).localeCompare(slashToIso(a.dateStr));
-    }
-    if (sortVal === 'dateDesc') {
-      return slashToIso(b.dateStr).localeCompare(slashToIso(a.dateStr)) || (b.createdAt || 0) - (a.createdAt || 0);
-    }
-    if (sortVal === 'accuracyAsc') {
-      const rateA = a.practiceCount > 0 ? a.practiceCorrectCount / a.practiceCount : -1;
-      const rateB = b.practiceCount > 0 ? b.practiceCorrectCount / b.practiceCount : -1;
-      if (rateA !== rateB) return rateA - rateB;
-      return (b.forgetCount || 1) - (a.forgetCount || 1);
-    }
-    return slashToIso(b.firstDateStr || b.dateStr).localeCompare(slashToIso(a.firstDateStr || a.dateStr));
-  });
-  return list;
+  return typeof getCachedQueryResult === 'function'
+    ? getCachedQueryResult('politics', cacheKey, compute)
+    : compute();
 }
 
 function togglePoliticsQuizMode() {
@@ -135,7 +152,7 @@ function togglePoliticsQuizMode() {
   // 切换全局自测时重置每张卡片的临时作答态
   Object.keys(politicsQuizState).forEach(k => delete politicsQuizState[k]);
   updatePoliticsQuizBtnUI();
-  renderPolitics();
+  renderPolitics(null, { skipStats: true });
   showToast(politicsQuizMode ? '已进入「自测重做」模式：答案与解析已遮挡，点击选项即可判分！' : '已退出自测模式，恢复错题复盘视图', 'info');
 }
 
@@ -163,27 +180,27 @@ function isPolCardInQuiz(id) {
   return Boolean(politicsQuizMode || (st && st.active));
 }
 
-// 单张卡片临时开启/重置自测重做
+// 单张卡片临时开启/重置自测重做（仅局部更新该卡片，避免整页重绘）
 function startCardPoliticsQuiz(id) {
   politicsQuizState[id] = { active: true, selected: [], submitted: false, isCorrect: null, revealed: false };
-  renderPolitics();
+  patchPoliticsSingleCard(id);
 }
 
 function exitCardPoliticsQuiz(id) {
   delete politicsQuizState[id];
-  renderPolitics();
+  patchPoliticsSingleCard(id);
 }
 
 function revealPoliticsCardAnswer(id) {
   const st = getPolQuizState(id);
   st.revealed = true;
-  renderPolitics();
+  patchPoliticsSingleCard(id);
 }
 
 function togglePoliticsKnowledgeReveal(id) {
   const st = getPolQuizState(id);
   st.revealed = !st.revealed;
-  renderPolitics();
+  patchPoliticsSingleCard(id);
 }
 
 // 在自测模式下点选选项
@@ -199,7 +216,7 @@ async function pickPoliticsQuizOption(id, key) {
     } else {
       st.selected = [...st.selected, key].sort();
     }
-    renderPolitics();
+    patchPoliticsSingleCard(id);
   } else {
     // 单选题点选即判分
     st.selected = [key];
@@ -225,8 +242,10 @@ async function submitPoliticsQuiz(id) {
   if (st.isCorrect) {
     rec.practiceCorrectCount = (Number(rec.practiceCorrectCount) || 0) + 1;
   }
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('politics');
   await persistModule('politics', true);
-  renderPolitics(id);
+  renderPoliticsStats();
+  patchPoliticsSingleCard(id, id);
 
   if (st.isCorrect) {
     showToast(`🎉 答对了！正确答案就是 ${correct}`, 'success');
@@ -372,10 +391,179 @@ function buildChoiceOptionsHtml(rec, forViewer = false) {
 }
 
 // =========================================================================
-// 4. 政治主视图渲染（大卡片 / 紧凑表格 + 分页）
+// 4. 政治主视图渲染（单卡构建 / 局部补丁 / 大卡片 / 紧凑表格 + 分页）
 // =========================================================================
-function renderPolitics(popRecordId = null) {
-  renderPoliticsStats();
+function buildPoliticsCardHtml(r, idx, popRecordId = null, skipEnterAnim = false) {
+  const fc = Number(r.forgetCount) || 1;
+  const isHigh = fc >= 3;
+  const accentClass = r.status === '已掌握'
+    ? 'accent-success'
+    : (isHigh || r.status === '待解决' ? 'accent-danger' : 'accent-warning');
+
+  const fcColor = fc >= 3 ? 'text-rose-600' : (fc === 2 ? 'text-amber-600' : 'text-blue-600');
+  const statusStyle = r.status === '已掌握'
+    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    : (r.status === '复习中' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-rose-50 text-rose-700 border-rose-200');
+  const subBadge = POLITICS_SUBJECT_STYLES[r.subject] || 'bg-rose-50 text-rose-700 border-rose-200/80';
+  const kindBadge = r.cardKind === 'knowledge'
+    ? '<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/70">📝 知识点</span>'
+    : (r.questionType === 'multi'
+      ? '<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200/70">☑️ 多选题</span>'
+      : '<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/70">🔘 单选题</span>');
+
+  const popClass = popRecordId === r.id ? 'animate-pop' : '';
+  const inQuiz = isPolCardInQuiz(r.id);
+  const st = getPolQuizState(r.id);
+  const hideChoiceAnalysis = r.cardKind === 'choice' && inQuiz && !st.submitted && !st.revealed;
+  const maskKnowledge = r.cardKind === 'knowledge' && politicsQuizMode && !st.revealed;
+
+  // 带图卡片：构建自适应图文舞台（已缓存图片直出 src，避免二次水合闪烁）
+  const buildMediaStageHtml = (isChoiceCard) => {
+    const hasText = Boolean(r.analysis && r.analysis.trim());
+    const maskThis = !isChoiceCard && maskKnowledge;
+    const escImgId = escapeHtml(r.imageId);
+    const cachedUrl = politicsImageUrlCache[r.imageId] || '';
+    const srcAttr = cachedUrl ? `src="${cachedUrl}" data-pol-hydrated="1"` : '';
+    const noteHtml = hasText
+      ? `<div class="k-card-note pol-stage-note bg-slate-50/90 border border-slate-200/70 rounded-xl px-3.5 py-2.5 text-sm leading-relaxed">
+           <div class="md-body text-slate-700">${renderMarkdown(r.analysis)}</div>
+           <span class="k-card-more">🔍 点击查看详情</span>
+         </div>`
+      : '';
+    const imgSlotHtml = `
+      <div class="pol-img-slot" data-pol-img-slot="${escImgId}" onclick="event.stopPropagation(); openPoliticsLightbox('${escImgId}')">
+        <div class="pol-img-expanded hidden" title="点击查看大图">
+          <img data-pol-img="${escImgId}" ${srcAttr} decoding="async" alt="原题截图" class="pol-img-full" />
+          <span class="pol-img-zoom-pill">🔍 查看大图</span>
+        </div>
+        <div class="pol-img-compact flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 border border-slate-200/80 hover:border-blue-300 transition-colors">
+          <img data-pol-img="${escImgId}" ${srcAttr} decoding="async" alt="原题截图" class="w-14 h-10 object-cover rounded-lg border border-slate-200 bg-white cursor-zoom-in shrink-0" />
+          <div class="min-w-0 flex-1">
+            <div class="text-xs font-semibold text-slate-700">🖼️ 已附原题截图</div>
+            <div class="text-[11px] text-slate-400">独立存于 assets/ · 点击查看大图</div>
+          </div>
+          <span class="text-xs font-semibold text-blue-600 shrink-0 pr-1">查看 ›</span>
+        </div>
+      </div>`;
+    return `
+      <div class="pol-media-stage ${isChoiceCard ? 'pol-choice-stage' : ''} ${maskThis ? 'pol-quiz-masked cursor-pointer' : ''}"
+        ${maskThis ? `onclick="event.stopPropagation(); togglePoliticsKnowledgeReveal('${r.id}')"` : ''}>
+        <div class="pol-stage-inner ${maskThis ? 'pol-blur-content' : ''}">
+          ${noteHtml}
+          ${imgSlotHtml}
+        </div>
+        ${maskThis ? '<div class="pol-mask-tip">🙈 自测遮挡 · 点击揭晓知识点与配图</div>' : ''}
+      </div>`;
+  };
+
+  const bodyHtml = r.cardKind === 'choice'
+    ? `
+      ${r.topic ? `<div class="text-xs font-bold text-rose-700/90 flex items-center gap-1"><span>🎯</span><span class="truncate" title="${escapeHtml(r.topic)}">${escapeHtml(r.topic)}</span></div>` : ''}
+      <div class="pol-stem-clamp text-[15px] font-semibold text-slate-900 leading-[1.65] break-words">${escapeHtml(r.stem || r.topic)}</div>
+      ${buildChoiceOptionsHtml(r, false)}
+      ${hideChoiceAnalysis
+        ? `<div class="rounded-xl border border-dashed border-amber-200 bg-amber-50/40 px-3.5 py-2.5 text-xs text-amber-700 text-center">🔒 答案解析${r.imageId ? '与原题截图' : ''}已隐藏，提交答案或点击「👁️ 看答案」后揭晓</div>`
+        : (r.imageId
+          ? buildMediaStageHtml(true)
+          : `<div class="k-card-note bg-slate-50/90 border border-slate-200/70 rounded-xl px-3.5 py-2.5 text-sm leading-relaxed">
+               ${r.analysis
+                 ? `<div class="md-body text-slate-700">${renderMarkdown(r.analysis)}</div><span class="k-card-more">🔍 点击查看详情</span>`
+                 : `<div class="text-slate-400 italic cursor-pointer hover:text-rose-600 transition-colors" onclick="event.stopPropagation();openPoliticsModal('${r.id}')">暂无答案解析 / 考点笔记，点击编辑补充...</div>`}
+             </div>`)}
+    `
+    : `
+      <h3 class="k-card-title text-[19px] font-bold text-slate-900 leading-[1.4] tracking-tight break-words">${escapeHtml(r.topic)}</h3>
+      ${r.imageId
+        ? buildMediaStageHtml(false)
+        : `<div class="k-card-note pol-know-note bg-slate-50/90 border border-slate-200/70 rounded-xl px-3.5 py-2.5 text-sm leading-relaxed ${maskKnowledge ? 'pol-quiz-masked cursor-pointer' : ''}"
+             ${maskKnowledge ? `onclick="event.stopPropagation(); togglePoliticsKnowledgeReveal('${r.id}')"` : ''}>
+             ${r.analysis
+               ? `<div class="md-body text-slate-700 ${maskKnowledge ? 'pol-blur-content' : ''}">${renderMarkdown(r.analysis)}</div>${maskKnowledge ? '<div class="pol-mask-tip">🙈 自测遮挡 · 点击揭晓知识点要点</div>' : '<span class="k-card-more">🔍 点击查看详情</span>'}`
+               : `<div class="text-slate-400 italic cursor-pointer hover:text-rose-600 transition-colors" onclick="event.stopPropagation();openPoliticsModal('${r.id}')">暂无知识点笔记，点击编辑补充...</div>`}
+           </div>`}
+    `;
+
+  return `
+    <article class="k-card ${accentClass} ${skipEnterAnim ? 'k-card-no-anim' : ''} cursor-pointer flex flex-col gap-3" data-pol-id="${r.id}" onclick="politicsCardClick(event,'${r.id}')" style="--stagger:${Math.min(idx, 5)}" title="点击卡片查看完整详情">
+      <!-- Top Row -->
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="px-2.5 py-0.5 rounded-lg text-xs font-bold border ${subBadge}">${escapeHtml(r.subject)}</span>
+          ${kindBadge}
+          ${r.errorReason ? `<span class="px-2 py-0.5 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-600">${escapeHtml(r.errorReason)}</span>` : ''}
+          ${r.source ? `<span class="px-2 py-0.5 rounded-lg text-[11px] font-medium bg-indigo-50/70 text-indigo-600">📌 ${escapeHtml(r.source)}</span>` : ''}
+        </div>
+        <select onchange="changePoliticsStatus('${r.id}',this.value)"
+          class="px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer outline-none transition-colors ${statusStyle}">
+          <option value="待解决" ${r.status === '待解决' ? 'selected' : ''}>🔴 待解决</option>
+          <option value="复习中" ${r.status === '复习中' ? 'selected' : ''}>🟡 复习中</option>
+          <option value="已掌握" ${r.status === '已掌握' ? 'selected' : ''}>🟢 已掌握</option>
+        </select>
+      </div>
+
+      ${bodyHtml}
+
+      <!-- Bottom Stack -->
+      <div class="mt-auto flex flex-col gap-2.5 pt-1">
+        <div class="flex items-center justify-between gap-3 bg-gradient-to-r from-slate-50 to-rose-50/40 border border-slate-200/70 rounded-xl px-4 py-2.5">
+          <div class="flex items-baseline gap-2">
+            <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">累计遗忘</span>
+            <span class="text-2xl font-extrabold ${fcColor} ${popClass} inline-block tabular-nums">${fc}</span>
+            <span class="text-xs text-slate-400">次</span>
+            ${isHigh ? `<span class="ml-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700">高频易忘</span>` : ''}
+          </div>
+          <button onclick="incrementPoliticsForget('${r.id}')"
+            class="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold bg-white text-rose-600 border border-rose-200 hover:bg-rose-600 hover:text-white hover:border-rose-600 shadow-xs">
+            <span>⚡ +1 遗忘</span>
+          </button>
+        </div>
+
+        ${forgetTrailHtml(r)}
+
+        <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-slate-500">
+            <span>最近：<b class="text-slate-700 font-semibold">${escapeHtml(r.dateStr || '-')}</b></span>
+            <span class="text-slate-300">|</span>
+            <span>首次：${escapeHtml(r.firstDateStr || r.dateStr || '-')}</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button onclick="pushPoliticsToTodo('${r.id}')" class="btn-tactile px-2.5 py-1.5 rounded-lg font-medium bg-blue-50 text-blue-700 hover:bg-blue-100">📅 加入待办</button>
+            <button onclick="openPoliticsModal('${r.id}')" class="btn-tactile px-2.5 py-1.5 rounded-lg font-medium bg-slate-100 text-slate-700 hover:bg-slate-200">✏️ 编辑</button>
+            <button onclick="deletePoliticsRecord('${r.id}')" class="btn-tactile px-2.5 py-1.5 rounded-lg font-medium bg-rose-50 text-rose-600 hover:bg-rose-100">🗑️ 删除</button>
+          </div>
+        </div>
+      </div>
+    </article>`;
+}
+
+function patchPoliticsSingleCard(id, popRecordId = null) {
+  if (viewModes.politics !== 'card') {
+    renderPolitics(popRecordId, { skipStats: true });
+    return;
+  }
+  const container = document.getElementById('records-container-politics');
+  const oldCard = container ? container.querySelector(`article.k-card[data-pol-id="${id}"]`) : null;
+  if (!oldCard) {
+    renderPolitics(popRecordId, { skipStats: true });
+    return;
+  }
+  const rec = getPoliticsRecords().find(r => r.id === id);
+  if (!rec) return;
+
+  const tpl = document.createElement('template');
+  tpl.innerHTML = buildPoliticsCardHtml(rec, 0, popRecordId, true).trim();
+  const newCard = tpl.content.firstElementChild;
+  if (!newCard) return;
+
+  oldCard.replaceWith(newCard);
+  renderMathIn(newCard);
+  hydratePoliticsImages(newCard);
+  if (typeof hydrateMarkdownImages === 'function') hydrateMarkdownImages(newCard);
+  schedulePoliticsStageLayout(newCard);
+}
+
+function renderPolitics(popRecordId = null, opts = {}) {
+  if (!opts || !opts.skipStats) renderPoliticsStats();
   updateViewModeButtons('politics');
   updatePoliticsQuizBtnUI();
 
@@ -403,145 +591,7 @@ function renderPolitics(popRecordId = null) {
   renderPaginationBar('politics', list.length, totalPages, pagEl);
 
   if (viewModes.politics === 'card') {
-    container.innerHTML = `<div class="knowledge-grid">${pageList.map((r, idx) => {
-      const fc = Number(r.forgetCount) || 1;
-      const isHigh = fc >= 3;
-      const accentClass = r.status === '已掌握'
-        ? 'accent-success'
-        : (isHigh || r.status === '待解决' ? 'accent-danger' : 'accent-warning');
-
-      const fcColor = fc >= 3 ? 'text-rose-600' : (fc === 2 ? 'text-amber-600' : 'text-blue-600');
-      const statusStyle = r.status === '已掌握'
-        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-        : (r.status === '复习中' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-rose-50 text-rose-700 border-rose-200');
-      const subBadge = POLITICS_SUBJECT_STYLES[r.subject] || 'bg-rose-50 text-rose-700 border-rose-200/80';
-      const kindBadge = r.cardKind === 'knowledge'
-        ? '<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/70">📝 知识点</span>'
-        : (r.questionType === 'multi'
-          ? '<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200/70">☑️ 多选题</span>'
-          : '<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/70">🔘 单选题</span>');
-
-      const popClass = popRecordId === r.id ? 'animate-pop' : '';
-      const inQuiz = isPolCardInQuiz(r.id);
-      const st = getPolQuizState(r.id);
-      const hideChoiceAnalysis = r.cardKind === 'choice' && inQuiz && !st.submitted && !st.revealed;
-      const maskKnowledge = r.cardKind === 'knowledge' && politicsQuizMode && !st.revealed;
-
-      // 带图卡片：构建自适应图文舞台（文字少且空间够时直接展开清晰渲染图片，空间不足时自动折叠为紧凑条）
-      const buildMediaStageHtml = (isChoiceCard) => {
-        const hasText = Boolean(r.analysis && r.analysis.trim());
-        const maskThis = !isChoiceCard && maskKnowledge;
-        const noteHtml = hasText
-          ? `<div class="k-card-note pol-stage-note bg-slate-50/90 border border-slate-200/70 rounded-xl px-3.5 py-2.5 text-sm leading-relaxed">
-               <div class="md-body text-slate-700">${renderMarkdown(r.analysis)}</div>
-               <span class="k-card-more">🔍 点击查看详情</span>
-             </div>`
-          : '';
-        const imgSlotHtml = `
-          <div class="pol-img-slot" data-pol-img-slot="${escapeHtml(r.imageId)}" onclick="event.stopPropagation(); openPoliticsLightbox('${escapeHtml(r.imageId)}')">
-            <div class="pol-img-expanded hidden" title="点击查看大图">
-              <img data-pol-img="${escapeHtml(r.imageId)}" alt="原题截图" class="pol-img-full" />
-              <span class="pol-img-zoom-pill">🔍 查看大图</span>
-            </div>
-            <div class="pol-img-compact flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 border border-slate-200/80 hover:border-blue-300 transition-colors">
-              <img data-pol-img="${escapeHtml(r.imageId)}" alt="原题截图" class="w-14 h-10 object-cover rounded-lg border border-slate-200 bg-white cursor-zoom-in shrink-0" />
-              <div class="min-w-0 flex-1">
-                <div class="text-xs font-semibold text-slate-700">🖼️ 已附原题截图</div>
-                <div class="text-[11px] text-slate-400">独立存于 assets/ · 点击查看大图</div>
-              </div>
-              <span class="text-xs font-semibold text-blue-600 shrink-0 pr-1">查看 ›</span>
-            </div>
-          </div>`;
-        return `
-          <div class="pol-media-stage ${isChoiceCard ? 'pol-choice-stage' : ''} ${maskThis ? 'pol-quiz-masked cursor-pointer' : ''}"
-            ${maskThis ? `onclick="event.stopPropagation(); togglePoliticsKnowledgeReveal('${r.id}')"` : ''}>
-            <div class="pol-stage-inner ${maskThis ? 'pol-blur-content' : ''}">
-              ${noteHtml}
-              ${imgSlotHtml}
-            </div>
-            ${maskThis ? '<div class="pol-mask-tip">🙈 自测遮挡 · 点击揭晓知识点与配图</div>' : ''}
-          </div>`;
-      };
-
-      const bodyHtml = r.cardKind === 'choice'
-        ? `
-          ${r.topic ? `<div class="text-xs font-bold text-rose-700/90 flex items-center gap-1"><span>🎯</span><span class="truncate" title="${escapeHtml(r.topic)}">${escapeHtml(r.topic)}</span></div>` : ''}
-          <div class="pol-stem-clamp text-[15px] font-semibold text-slate-900 leading-[1.65] break-words">${escapeHtml(r.stem || r.topic)}</div>
-          ${buildChoiceOptionsHtml(r, false)}
-          ${hideChoiceAnalysis
-            ? `<div class="rounded-xl border border-dashed border-amber-200 bg-amber-50/40 px-3.5 py-2.5 text-xs text-amber-700 text-center">🔒 答案解析${r.imageId ? '与原题截图' : ''}已隐藏，提交答案或点击「👁️ 看答案」后揭晓</div>`
-            : (r.imageId
-              ? buildMediaStageHtml(true)
-              : `<div class="k-card-note bg-slate-50/90 border border-slate-200/70 rounded-xl px-3.5 py-2.5 text-sm leading-relaxed">
-                   ${r.analysis
-                     ? `<div class="md-body text-slate-700">${renderMarkdown(r.analysis)}</div><span class="k-card-more">🔍 点击查看详情</span>`
-                     : `<div class="text-slate-400 italic cursor-pointer hover:text-rose-600 transition-colors" onclick="event.stopPropagation();openPoliticsModal('${r.id}')">暂无答案解析 / 考点笔记，点击编辑补充...</div>`}
-                 </div>`)}
-        `
-        : `
-          <h3 class="k-card-title text-[19px] font-bold text-slate-900 leading-[1.4] tracking-tight break-words">${escapeHtml(r.topic)}</h3>
-          ${r.imageId
-            ? buildMediaStageHtml(false)
-            : `<div class="k-card-note pol-know-note bg-slate-50/90 border border-slate-200/70 rounded-xl px-3.5 py-2.5 text-sm leading-relaxed ${maskKnowledge ? 'pol-quiz-masked cursor-pointer' : ''}"
-                 ${maskKnowledge ? `onclick="event.stopPropagation(); togglePoliticsKnowledgeReveal('${r.id}')"` : ''}>
-                 ${r.analysis
-                   ? `<div class="md-body text-slate-700 ${maskKnowledge ? 'pol-blur-content' : ''}">${renderMarkdown(r.analysis)}</div>${maskKnowledge ? '<div class="pol-mask-tip">🙈 自测遮挡 · 点击揭晓知识点要点</div>' : '<span class="k-card-more">🔍 点击查看详情</span>'}`
-                   : `<div class="text-slate-400 italic cursor-pointer hover:text-rose-600 transition-colors" onclick="event.stopPropagation();openPoliticsModal('${r.id}')">暂无知识点笔记，点击编辑补充...</div>`}
-               </div>`}
-        `;
-
-      return `
-        <article class="k-card ${accentClass} cursor-pointer flex flex-col gap-3" data-pol-id="${r.id}" onclick="politicsCardClick(event,'${r.id}')" style="--stagger:${idx}" title="点击卡片查看完整详情">
-          <!-- Top Row -->
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span class="px-2.5 py-0.5 rounded-lg text-xs font-bold border ${subBadge}">${escapeHtml(r.subject)}</span>
-              ${kindBadge}
-              ${r.errorReason ? `<span class="px-2 py-0.5 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-600">${escapeHtml(r.errorReason)}</span>` : ''}
-              ${r.source ? `<span class="px-2 py-0.5 rounded-lg text-[11px] font-medium bg-indigo-50/70 text-indigo-600">📌 ${escapeHtml(r.source)}</span>` : ''}
-            </div>
-            <select onchange="changePoliticsStatus('${r.id}',this.value)"
-              class="px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer outline-none transition-colors ${statusStyle}">
-              <option value="待解决" ${r.status === '待解决' ? 'selected' : ''}>🔴 待解决</option>
-              <option value="复习中" ${r.status === '复习中' ? 'selected' : ''}>🟡 复习中</option>
-              <option value="已掌握" ${r.status === '已掌握' ? 'selected' : ''}>🟢 已掌握</option>
-            </select>
-          </div>
-
-          ${bodyHtml}
-
-          <!-- Bottom Stack -->
-          <div class="mt-auto flex flex-col gap-2.5 pt-1">
-            <div class="flex items-center justify-between gap-3 bg-gradient-to-r from-slate-50 to-rose-50/40 border border-slate-200/70 rounded-xl px-4 py-2.5">
-              <div class="flex items-baseline gap-2">
-                <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">累计遗忘</span>
-                <span class="text-2xl font-extrabold ${fcColor} ${popClass} inline-block tabular-nums">${fc}</span>
-                <span class="text-xs text-slate-400">次</span>
-                ${isHigh ? `<span class="ml-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700">高频易忘</span>` : ''}
-              </div>
-              <button onclick="incrementPoliticsForget('${r.id}')"
-                class="btn-tactile inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold bg-white text-rose-600 border border-rose-200 hover:bg-rose-600 hover:text-white hover:border-rose-600 shadow-xs">
-                <span>⚡ +1 遗忘</span>
-              </button>
-            </div>
-
-            ${forgetTrailHtml(r)}
-
-            <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-slate-500">
-                <span>最近：<b class="text-slate-700 font-semibold">${escapeHtml(r.dateStr || '-')}</b></span>
-                <span class="text-slate-300">|</span>
-                <span>首次：${escapeHtml(r.firstDateStr || r.dateStr || '-')}</span>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <button onclick="pushPoliticsToTodo('${r.id}')" class="btn-tactile px-2.5 py-1.5 rounded-lg font-medium bg-blue-50 text-blue-700 hover:bg-blue-100">📅 加入待办</button>
-                <button onclick="openPoliticsModal('${r.id}')" class="btn-tactile px-2.5 py-1.5 rounded-lg font-medium bg-slate-100 text-slate-700 hover:bg-slate-200">✏️ 编辑</button>
-                <button onclick="deletePoliticsRecord('${r.id}')" class="btn-tactile px-2.5 py-1.5 rounded-lg font-medium bg-rose-50 text-rose-600 hover:bg-rose-100">🗑️ 删除</button>
-              </div>
-            </div>
-          </div>
-        </article>`;
-    }).join('')}</div>`;
+    container.innerHTML = `<div class="knowledge-grid">${pageList.map((r, idx) => buildPoliticsCardHtml(r, idx, popRecordId, false)).join('')}</div>`;
   } else {
     // 紧凑表格视图
     container.innerHTML = `
@@ -624,8 +674,8 @@ function renderPolitics(popRecordId = null) {
   renderMathIn(container);
   ensurePoliticsStageObserver();
   hydratePoliticsImages(container);
-  layoutPoliticsMediaStages(container);
-  requestAnimationFrame(() => layoutPoliticsMediaStages(container));
+  if (typeof hydrateMarkdownImages === 'function') hydrateMarkdownImages(container);
+  schedulePoliticsStageLayout(container);
 }
 
 // =========================================================================
@@ -639,6 +689,7 @@ async function incrementPoliticsForget(id) {
   if (!Array.isArray(rec.forgetEvents)) rec.forgetEvents = [];
   rec.forgetEvents.push(Date.now());
   if (rec.status === '已掌握') rec.status = '复习中';
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('politics');
   await persistModule('politics', true);
   renderPolitics(id);
   showToast(`「${rec.topic}」遗忘次数 +1（当前 ${rec.forgetCount} 次）`, 'info');
@@ -648,6 +699,7 @@ async function changePoliticsStatus(id, newStatus) {
   const rec = getPoliticsRecords().find(r => r.id === id);
   if (!rec) return;
   rec.status = newStatus;
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('politics');
   await persistModule('politics', true);
   renderPolitics();
 }
@@ -666,6 +718,7 @@ async function deletePoliticsRecord(id) {
   await createSnapshot('删除政治记录前备份');
   appData.politics.records = appData.politics.records.filter(r => r.id !== id);
   delete politicsQuizState[id];
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('politics');
   await persistModule('politics', true);
   renderPolitics();
   showToast('已删除政治记录（可通过历史快照恢复）', 'info');
@@ -678,9 +731,12 @@ async function pushPoliticsToTodo(id) {
   const ansTip = rec.cardKind === 'choice' && rec.correctAnswer.length
     ? `正解：${rec.correctAnswer.join('')}${rec.wrongAnswer.length ? `（曾错选 ${rec.wrongAnswer.join('')}）` : ''}`
     : '';
+  const dateStr = todayISO();
   appData.todos.push({
     id: genId('todo'),
-    dateStr: todayISO(),
+    dateStr,
+    firstDateStr: dateStr,
+    postponeCount: 0,
     title: `复习【政治·${rec.subject}】${rec.topic}`,
     category: '政治',
     priority: (rec.forgetCount || 1) >= 3 ? '高' : '中',
@@ -688,62 +744,86 @@ async function pushPoliticsToTodo(id) {
     note: [kindTag, ansTip, rec.source ? `来源：${rec.source}` : ''].filter(Boolean).join(' · '),
     createdAt: Date.now()
   });
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('todos');
   await persistModule('todos', true);
-  renderTodos();
+  if (typeof refreshTabOrMarkDirty === 'function') {
+    refreshTabOrMarkDirty('todo', () => renderTodos());
+  } else {
+    renderTodos();
+  }
   showToast(`已将「${rec.topic}」加入今日待办（政治分类）`, 'success');
 }
 
 // =========================================================================
 // 6. 图片资产加载、Canvas 压缩、弹窗粘贴/上传与全屏灯箱
 // =========================================================================
-async function loadPoliticsImageUrl(imageId) {
-  if (!imageId) return '';
-  if (politicsImageUrlCache[imageId]) return politicsImageUrlCache[imageId];
-  let asset = await idbGetAsset(imageId);
-  if (!asset && dirHandle && typeof readAssetFromBoundDir === 'function') {
-    asset = await readAssetFromBoundDir(imageId);
-    if (asset && asset.blob) await idbPutAsset(asset);
-  }
-  if (!asset || !asset.blob) return '';
-  const url = URL.createObjectURL(asset.blob);
-  politicsImageUrlCache[imageId] = url;
-  return url;
+function loadPoliticsImageUrl(imageId) {
+  if (!imageId) return Promise.resolve('');
+  if (typeof loadAssetObjectUrl === 'function') return loadAssetObjectUrl(imageId);
+  return Promise.resolve('');
 }
 
 let politicsStageObserver = null;
 let politicsStageRaf = 0;
+let lastPolContainerW = 0;
+const pendingPolStageRoots = new Set();
+
+function schedulePoliticsStageLayout(root = null) {
+  const container = document.getElementById('records-container-politics');
+  const target = root || container;
+  if (!target) return;
+  pendingPolStageRoots.add(target);
+  if (politicsStageRaf) return;
+  politicsStageRaf = requestAnimationFrame(() => {
+    politicsStageRaf = 0;
+    const roots = Array.from(pendingPolStageRoots);
+    pendingPolStageRoots.clear();
+    if (container && roots.includes(container)) {
+      layoutPoliticsMediaStages(container);
+    } else {
+      roots.forEach(r => layoutPoliticsMediaStages(r));
+    }
+  });
+}
 
 function ensurePoliticsStageObserver() {
   if (politicsStageObserver || typeof ResizeObserver !== 'function') return;
   const container = document.getElementById('records-container-politics');
   if (!container) return;
-  politicsStageObserver = new ResizeObserver(() => {
-    if (politicsStageRaf) cancelAnimationFrame(politicsStageRaf);
-    politicsStageRaf = requestAnimationFrame(() => {
-      politicsStageRaf = 0;
-      layoutPoliticsMediaStages(container);
-    });
+  lastPolContainerW = container.clientWidth || 0;
+  politicsStageObserver = new ResizeObserver((entries) => {
+    const w = (entries && entries[0] && entries[0].contentRect) ? entries[0].contentRect.width : container.clientWidth;
+    if (!w || Math.abs(w - lastPolContainerW) < 1) return;
+    lastPolContainerW = w;
+    schedulePoliticsStageLayout(container);
   });
   politicsStageObserver.observe(container);
 }
 
-// 根据卡片实际可用高度与文字占用高度，自动决定是否直接在卡片内展开渲染原图；空间不足时优雅折叠为紧凑条
+// 根据卡片实际可用高度与文字占用高度，批量读写决定是否直接展开原图（消除循环内强制同步回流）
 function layoutPoliticsMediaStages(root = document) {
   if (!root || !root.querySelectorAll) return;
   const stages = root.querySelectorAll('.pol-media-stage');
-  stages.forEach(stage => {
+  if (!stages.length) {
+    if (typeof markNoteOverflows === 'function') markNoteOverflows(root);
+    return;
+  }
+
+  // Phase 1: 批量读取所有阶段与图片尺寸（无任何 DOM 写操作）
+  const plans = [];
+  for (let i = 0; i < stages.length; i++) {
+    const stage = stages[i];
     const stageH = stage.clientHeight;
     const stageW = stage.clientWidth;
-    if (!stageH || !stageW) return;
+    if (!stageH || !stageW) continue;
 
     const noteEl = stage.querySelector('.pol-stage-note');
     const slot = stage.querySelector('.pol-img-slot');
-    if (!slot) return;
+    if (!slot) continue;
     const expandedEl = slot.querySelector('.pol-img-expanded');
     const compactEl = slot.querySelector('.pol-img-compact');
     const fullImg = expandedEl ? expandedEl.querySelector('img') : null;
 
-    // 计算文字区自然完整高度
     let noteNaturalH = 0;
     if (noteEl) {
       const body = noteEl.querySelector('.md-body');
@@ -769,83 +849,73 @@ function layoutPoliticsMediaStages(root = document) {
       }
     }
 
-    if (canExpand) {
-      slot.classList.add('is-expanded');
-      if (expandedEl) expandedEl.classList.remove('hidden');
-      if (compactEl) compactEl.classList.add('hidden');
-      if (noteEl) noteEl.classList.remove('pol-note-fill');
-    } else {
-      slot.classList.remove('is-expanded');
-      if (expandedEl) expandedEl.classList.add('hidden');
-      if (compactEl) compactEl.classList.remove('hidden');
-      if (noteEl) noteEl.classList.add('pol-note-fill');
-    }
-  });
+    plans.push({ slot, expandedEl, compactEl, noteEl, canExpand });
+  }
+
+  // Phase 2: 批量应用样式切换
+  for (let i = 0; i < plans.length; i++) {
+    const { slot, expandedEl, compactEl, noteEl, canExpand } = plans[i];
+    slot.classList.toggle('is-expanded', canExpand);
+    if (expandedEl) expandedEl.classList.toggle('hidden', !canExpand);
+    if (compactEl) compactEl.classList.toggle('hidden', canExpand);
+    if (noteEl) noteEl.classList.toggle('pol-note-fill', !canExpand);
+  }
+
   if (typeof markNoteOverflows === 'function') markNoteOverflows(root);
 }
 
 async function hydratePoliticsImages(root) {
   if (!root || !root.querySelectorAll) return;
   const imgs = root.querySelectorAll('img[data-pol-img]');
-  for (const img of imgs) {
+  if (!imgs.length) return;
+
+  const byId = new Map();
+  let hasPreHydratedFull = false;
+  for (let i = 0; i < imgs.length; i++) {
+    const img = imgs[i];
     const id = img.getAttribute('data-pol-img');
     if (!id) continue;
-    const url = await loadPoliticsImageUrl(id);
-    if (url) {
-      if (img.classList.contains('pol-img-full')) {
-        img.onload = () => {
-          const card = img.closest('article.k-card');
-          layoutPoliticsMediaStages(card || root);
-        };
+    if (img.dataset.polHydrated === '1' && img.getAttribute('src')) {
+      if (img.classList.contains('pol-img-full') && !img.complete) {
+        hasPreHydratedFull = true;
+        img.onload = () => schedulePoliticsStageLayout(img.closest('article.k-card') || root);
       }
-      img.src = url;
-    } else {
-      img.alt = '图片未在本地找到';
-      img.classList.add('opacity-40');
+      continue;
     }
+    let arr = byId.get(id);
+    if (!arr) {
+      arr = [];
+      byId.set(id, arr);
+    }
+    arr.push(img);
   }
-  layoutPoliticsMediaStages(root);
+
+  if (!byId.size) {
+    if (hasPreHydratedFull) schedulePoliticsStageLayout(root);
+    return;
+  }
+
+  await Promise.all([...byId.entries()].map(async ([id, els]) => {
+    const url = await loadPoliticsImageUrl(id);
+    for (let i = 0; i < els.length; i++) {
+      const img = els[i];
+      if (url) {
+        if (img.classList.contains('pol-img-full')) {
+          img.onload = () => schedulePoliticsStageLayout(img.closest('article.k-card') || root);
+        }
+        img.dataset.polHydrated = '1';
+        img.src = url;
+      } else {
+        img.alt = '图片未在本地找到';
+        img.classList.add('opacity-40');
+      }
+    }
+  }));
+
+  schedulePoliticsStageLayout(root);
 }
 
-function compressImageToBlob(fileOrBlob, maxWidth = 1400, quality = 0.85) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(fileOrBlob);
-    const img = new Image();
-    img.onload = () => {
-      try {
-        let w = img.naturalWidth || img.width;
-        let h = img.naturalHeight || img.height;
-        if (w > maxWidth) {
-          h = Math.round(h * (maxWidth / w));
-          w = maxWidth;
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, w, h);
-        ctx.drawImage(img, 0, 0, w, h);
-        URL.revokeObjectURL(url);
-        canvas.toBlob((blob) => {
-          if (blob) {
-            resolve(blob);
-          } else {
-            canvas.toBlob(fb => fb ? resolve(fb) : reject(new Error('压缩失败')), 'image/jpeg', quality);
-          }
-        }, 'image/webp', quality);
-      } catch (err) {
-        URL.revokeObjectURL(url);
-        reject(err);
-      }
-    };
-    img.onerror = (err) => {
-      URL.revokeObjectURL(url);
-      reject(err);
-    };
-    img.src = url;
-  });
-}
+// compressImageToBlob 共用自 js/ui/record-note.js
 
 async function setPoliticsDraftImageFromFile(fileOrBlob) {
   if (!fileOrBlob || !String(fileOrBlob.type || '').startsWith('image/')) {
@@ -929,8 +999,10 @@ async function renderPoliticsDraftImageBox() {
   }
 }
 
-// 弹窗打开时支持直接 Ctrl+V 粘贴剪贴板原题截图
+// 弹窗打开时支持直接 Ctrl+V 粘贴剪贴板原题截图（若焦点在 Markdown 解析框内则由解析编辑器直接插入图文）
 document.addEventListener('paste', (e) => {
+  if (e.defaultPrevented) return;
+  if (e.target && e.target.id === 'pol-analysis') return;
   const modal = document.getElementById('politicsModal');
   if (!modal || !modal.classList.contains('open')) return;
   const items = e.clipboardData && e.clipboardData.items;
@@ -946,21 +1018,11 @@ document.addEventListener('paste', (e) => {
 });
 
 async function openPoliticsLightbox(imageId) {
-  const url = await loadPoliticsImageUrl(imageId);
-  if (!url) {
-    showToast('未找到该原题截图文件（请检查是否已同步目录 assets/）', 'warning');
-    return;
-  }
-  const lb = document.getElementById('politicsLightbox');
-  const img = document.getElementById('politicsLightboxImg');
-  if (!lb || !img) return;
-  img.src = url;
-  lb.classList.add('open');
+  if (typeof openImageLightbox === 'function') return openImageLightbox(imageId);
 }
 
 function closePoliticsLightbox() {
-  const lb = document.getElementById('politicsLightbox');
-  if (lb) lb.classList.remove('open');
+  if (typeof closeImageLightbox === 'function') closeImageLightbox();
 }
 
 // =========================================================================
@@ -1181,38 +1243,17 @@ function parsePoliticsSmartPaste() {
   showToast(`智能拆题完成：${summary}`, 'success');
 }
 
-// Markdown 解析编辑器辅助
+// Markdown 解析编辑器辅助（复用通用完整 Markdown 编辑器核心）
 function polNoteSwitchTab(mode) {
-  const ta = document.getElementById('pol-analysis');
-  const pv = document.getElementById('pol-analysis-preview');
-  const toolbar = document.getElementById('pol-note-toolbar');
-  const flex = document.getElementById('pol-note-flex');
-  const panel = document.getElementById('politicsModalPanel');
-  if (!ta || !pv || !toolbar || !flex || !panel) return;
-  const m = ['edit', 'split', 'preview'].includes(mode) ? mode : 'edit';
-  ta.classList.toggle('hidden', m === 'preview');
-  toolbar.classList.toggle('hidden', m === 'preview');
-  pv.classList.toggle('hidden', m === 'edit');
-  flex.classList.toggle('md-split', m === 'split');
-  panel.classList.toggle('md-wide', m === 'split');
-  ['edit', 'split', 'preview'].forEach(k => {
-    const btn = document.getElementById('pol-note-tab-' + k);
-    if (btn) btn.classList.toggle('md-tab-active', k === m);
-  });
-  if (m !== 'edit') polNoteRefreshPreview();
+  if (typeof mdSwitchTab === 'function') mdSwitchTab('pol-analysis', mode);
 }
 
 function polNoteLivePreview() {
-  clearTimeout(polPreviewTimer);
-  polPreviewTimer = setTimeout(polNoteRefreshPreview, 90);
+  if (typeof mdLivePreview === 'function') mdLivePreview('pol-analysis');
 }
 
 function polNoteRefreshPreview() {
-  const pv = document.getElementById('pol-analysis-preview');
-  const ta = document.getElementById('pol-analysis');
-  if (!pv || !ta || pv.classList.contains('hidden')) return;
-  pv.innerHTML = renderMarkdown(ta.value) || '<p class="md-p text-slate-400 italic">（暂无解析/笔记，切回「编辑」写下避坑总结…）</p>';
-  renderMathIn(pv);
+  if (typeof mdRefreshPreview === 'function') mdRefreshPreview('pol-analysis');
 }
 
 function polNoteWrapSel(before, after, placeholder) {
@@ -1309,6 +1350,7 @@ function restorePoliticsDraft() {
   document.getElementById('pol-analysis').value = p.analysis || '';
   renderPoliticsOptionRows();
   polNoteRefreshPreview();
+  if (typeof mdUpdateEditorUi === 'function') mdUpdateEditorUi('pol-analysis');
   const banner = document.getElementById('pol-draft-banner');
   if (banner) banner.classList.add('hidden');
   showToast('已恢复上次未保存的政治卡片草稿', 'success');
@@ -1324,6 +1366,10 @@ function dismissPoliticsDraft() {
 // 打开新增 / 编辑政治卡片弹窗
 function openPoliticsModal(id = '', defaultKind = 'choice') {
   bindPoliticsDraftAutoSave();
+  if (typeof mdInitEditor === 'function') mdInitEditor('pol-analysis');
+  if (typeof mdSessionAssetMap !== 'undefined' && mdSessionAssetMap['pol-analysis']) {
+    mdSessionAssetMap['pol-analysis'].clear();
+  }
   document.getElementById('pol-id').value = id;
   const subSel = document.getElementById('pol-subject');
   subSel.innerHTML = getPoliticsSubjects().map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
@@ -1390,6 +1436,7 @@ function openPoliticsModal(id = '', defaultKind = 'choice') {
   renderPoliticsOptionRows();
   renderPoliticsDraftImageBox();
   polNoteRefreshPreview();
+  if (typeof mdUpdateEditorUi === 'function') mdUpdateEditorUi('pol-analysis');
   politicsModalInitialSnap = JSON.stringify(getPoliticsModalSnapshot());
 
   // 检查是否存在上次未保存草稿
@@ -1417,11 +1464,15 @@ function openPoliticsModal(id = '', defaultKind = 'choice') {
 async function closePoliticsModal(force = false) {
   const modal = document.getElementById('politicsModal');
   if (!modal || !modal.classList.contains('open')) return;
+  if (typeof mdCloseToolbarPopover === 'function') mdCloseToolbarPopover();
   const curSnap = getPoliticsModalSnapshot();
   if (!force && JSON.stringify(curSnap) !== politicsModalInitialSnap) {
     const ok = await confirmDiscardEdits('政治卡片编辑');
     if (!ok) return;
     clearEditorDraft(getPoliticsDraftKey(curSnap.id));
+    if (typeof cleanupUnusedSessionAssets === 'function') {
+      await cleanupUnusedSessionAssets('pol-analysis');
+    }
   }
   clearTimeout(politicsDraftTimer);
   if (typeof toggleModalEditorFullscreen === 'function') {
@@ -1524,8 +1575,12 @@ async function savePoliticsModal() {
     });
   }
 
+  if (typeof cleanupUnusedSessionAssets === 'function') {
+    await cleanupUnusedSessionAssets('pol-analysis');
+  }
   clearEditorDraft(getPoliticsDraftKey(id));
   await closePoliticsModal(true);
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache('politics');
   await persistModule('politics', true);
   renderPolitics();
   showToast(id ? '已更新政治记录（已增量保存至 politics.json）' : '已添加新的政治记录（已增量保存至 politics.json）', 'success');
@@ -1611,6 +1666,7 @@ function openPoliticsViewer(id, cardEl) {
   body.innerHTML = buildPoliticsViewerHtml(rec);
   renderMathIn(body);
   hydratePoliticsImages(body);
+  if (typeof hydrateMarkdownImages === 'function') hydrateMarkdownImages(body);
 
   document.getElementById('politicsViewerEditBtn').onclick = () => {
     closePoliticsViewer(true);
@@ -1623,6 +1679,7 @@ function openPoliticsViewer(id, cardEl) {
       body.innerHTML = buildPoliticsViewerHtml(updated);
       renderMathIn(body);
       hydratePoliticsImages(body);
+      if (typeof hydrateMarkdownImages === 'function') hydrateMarkdownImages(body);
     }
   };
 

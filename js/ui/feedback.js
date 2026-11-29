@@ -113,7 +113,7 @@ function clearEditorDraft(draftKey) {
 }
 
 // =========================================================================
-// 4. 中文字体主题切换（默认 Claude 书卷楷体：霞鹜文楷 + 西文衬线）
+// 4. 字体风格 / 字号缩放 / 字重粗细自由调节（默认 Claude 书卷楷体偏细 350）
 // =========================================================================
 const FONT_PRESETS = [
   { key: 'claude-kai',   short: '楷体', name: 'Claude 书卷楷体（霞鹜文楷）', bodyClass: 'font-claude-kai' },
@@ -121,22 +121,156 @@ const FONT_PRESETS = [
   { key: 'sans',         short: '黑体', name: '清爽无衬线（Inter / 雅黑）',  bodyClass: 'font-sans-clean' }
 ];
 
-function applyFontPreset(presetKey) {
+const FONT_WEIGHT_TIERS = [
+  { weight: 300, label: '纤细', body: 300, medium: 300, semibold: 400, bold: 400, extrabold: 500, lightMode: true },
+  { weight: 350, label: '偏细', body: 350, medium: 400, semibold: 450, bold: 500, extrabold: 600, lightMode: true },
+  { weight: 400, label: '标准', body: 400, medium: 500, semibold: 600, bold: 700, extrabold: 800, lightMode: false },
+  { weight: 500, label: '适中', body: 500, medium: 550, semibold: 650, bold: 700, extrabold: 800, lightMode: false },
+  { weight: 600, label: '偏粗', body: 600, medium: 650, semibold: 700, bold: 800, extrabold: 800, lightMode: false }
+];
+
+let fontLayoutTimer = null;
+
+function normalizeFontScale(v) {
+  const n = Number(v);
+  if (!isFinite(n)) return 1.0;
+  return Math.min(1.25, Math.max(0.85, Math.round(n * 100) / 100));
+}
+
+function getFontWeightTier(w) {
+  const target = Number(w);
+  if (!isFinite(target)) return FONT_WEIGHT_TIERS[1];
+  let best = FONT_WEIGHT_TIERS[1];
+  let bestDiff = Infinity;
+  for (let i = 0; i < FONT_WEIGHT_TIERS.length; i++) {
+    const diff = Math.abs(FONT_WEIGHT_TIERS[i].weight - target);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = FONT_WEIGHT_TIERS[i];
+    }
+  }
+  return best;
+}
+
+function scheduleFontLayoutRefresh() {
+  clearTimeout(fontLayoutTimer);
+  fontLayoutTimer = setTimeout(() => {
+    if (typeof markTabsLayoutStale === 'function') markTabsLayoutStale();
+    if (typeof markNoteOverflows === 'function') markNoteOverflows(document);
+    if (typeof currentActiveTab !== 'undefined' && currentActiveTab === 'politics' && typeof schedulePoliticsStageLayout === 'function') {
+      const sec = document.getElementById('records-container-politics');
+      if (sec) schedulePoliticsStageLayout(sec);
+    }
+  }, 80);
+}
+
+function applyFontSettings(presetKey = fontPreset, scale = fontScale, weight = fontWeight) {
   const target = FONT_PRESETS.find(f => f.key === presetKey) || FONT_PRESETS[0];
+  const cleanScale = normalizeFontScale(scale);
+  const tier = getFontWeightTier(weight);
+
   fontPreset = target.key;
+  fontScale = cleanScale;
+  fontWeight = tier.weight;
+
   FONT_PRESETS.forEach(f => document.body.classList.remove(f.bodyClass));
   document.body.classList.add(target.bodyClass);
+  document.body.classList.toggle('font-weight-light', Boolean(tier.lightMode));
 
+  const rootStyle = document.documentElement.style;
+  rootStyle.setProperty('--app-font-scale', String(cleanScale));
+  rootStyle.setProperty('--fw-body', String(tier.body));
+  rootStyle.setProperty('--fw-medium', String(tier.medium));
+  rootStyle.setProperty('--fw-semibold', String(tier.semibold));
+  rootStyle.setProperty('--fw-bold', String(tier.bold));
+  rootStyle.setProperty('--fw-extrabold', String(tier.extrabold));
+
+  const pct = Math.round(cleanScale * 100);
   const btn = document.getElementById('fontSwitchBtn');
   const txt = document.getElementById('fontSwitchText');
-  if (txt) txt.textContent = target.short;
-  if (btn) btn.title = `当前字体：${target.name}（点击切换：楷体 / 宋体 / 黑体）`;
+  if (txt) txt.textContent = pct === 100 ? target.short : `${target.short} · ${pct}%`;
+  if (btn) btn.title = `当前：${target.name} · ${pct}% · ${tier.label}(${tier.weight})（点击调整）`;
+
+  // 同步面板控件高亮与数值显示
+  document.querySelectorAll('#fontPopover [data-font-preset]').forEach(el => {
+    el.classList.toggle('active', el.dataset.fontPreset === target.key);
+  });
+  document.querySelectorAll('#fontPopover [data-font-weight]').forEach(el => {
+    el.classList.toggle('active', Number(el.dataset.fontWeight) === tier.weight);
+  });
+  const scaleRange = document.getElementById('fontScaleRange');
+  const scaleLabel = document.getElementById('fontScaleLabel');
+  if (scaleRange) scaleRange.value = String(pct);
+  if (scaleLabel) scaleLabel.textContent = `${pct}%`;
+
+  const weightRange = document.getElementById('fontWeightRange');
+  const weightLabel = document.getElementById('fontWeightLabel');
+  const tierIdx = FONT_WEIGHT_TIERS.findIndex(t => t.weight === tier.weight);
+  if (weightRange && tierIdx >= 0) weightRange.value = String(tierIdx);
+  if (weightLabel) weightLabel.textContent = `${tier.label} (${tier.weight})`;
+}
+
+function applyFontPreset(presetKey) {
+  applyFontSettings(presetKey, fontScale, fontWeight);
+}
+
+function toggleFontPopover(forceOpen = null) {
+  const pop = document.getElementById('fontPopover');
+  const btn = document.getElementById('fontSwitchBtn');
+  if (!pop) return;
+  const open = typeof forceOpen === 'boolean' ? forceOpen : pop.classList.contains('hidden');
+  pop.classList.toggle('hidden', !open);
+  if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function closeFontPopover() {
+  toggleFontPopover(false);
+}
+
+function setFontPreset(key) {
+  applyFontSettings(key, fontScale, fontWeight);
+  if (typeof savePrefs === 'function') savePrefs();
+  scheduleFontLayoutRefresh();
+}
+
+function setFontScale(scale) {
+  applyFontSettings(fontPreset, scale, fontWeight);
+  if (typeof savePrefs === 'function') savePrefs();
+  scheduleFontLayoutRefresh();
+}
+
+function stepFontScale(delta) {
+  setFontScale(normalizeFontScale(fontScale + delta));
+}
+
+function setFontWeight(w) {
+  applyFontSettings(fontPreset, fontScale, w);
+  if (typeof savePrefs === 'function') savePrefs();
+  scheduleFontLayoutRefresh();
+}
+
+function setFontWeightByIndex(idx) {
+  const i = Math.min(FONT_WEIGHT_TIERS.length - 1, Math.max(0, parseInt(idx, 10) || 0));
+  setFontWeight(FONT_WEIGHT_TIERS[i].weight);
+}
+
+function resetFontSettings() {
+  applyFontSettings('claude-kai', 1.0, 350);
+  if (typeof savePrefs === 'function') savePrefs();
+  scheduleFontLayoutRefresh();
+  showToast('已恢复默认字体设置（书卷楷体 · 100% · 偏细 350）', 'info');
 }
 
 function cycleFontPreset() {
   const idx = FONT_PRESETS.findIndex(f => f.key === fontPreset);
   const next = FONT_PRESETS[(idx + 1) % FONT_PRESETS.length];
-  applyFontPreset(next.key);
-  if (typeof savePrefs === 'function') savePrefs();
+  setFontPreset(next.key);
   showToast(`已切换字体：${next.name}`, 'info');
 }
+
+document.addEventListener('click', (e) => {
+  const wrap = document.getElementById('fontControlWrap');
+  const pop = document.getElementById('fontPopover');
+  if (!wrap || !pop || pop.classList.contains('hidden')) return;
+  if (!wrap.contains(e.target)) closeFontPopover();
+});

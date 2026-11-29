@@ -2,19 +2,25 @@
 // 普通 <script> 加载（兼容 file:// 打开），函数与变量为全局共享
 
 
-// 全量重渲染：所有标签页的记录/统计/图表一次刷新
+// 全量重渲染：失效查询缓存、刷新全部徽章、标记所有标签页为脏，仅立即渲染当前可见标签页（其余按需懒渲染）
 function renderAll() {
-  populateSubjectFilter('math');
-  populateSubjectFilter('408');
-  if (typeof populatePoliticsSubjectFilter === 'function') populatePoliticsSubjectFilter();
-  renderRecords('math');
-  renderRecords('408');
-  if (typeof renderPolitics === 'function') renderPolitics();
-  renderTodos();
-  renderPapers();
-  renderScoreChart(); // 统计页图表
-  renderReadings();   // 英语阅读总结
+  if (typeof invalidateQueryCache === 'function') invalidateQueryCache();
   updateTabCounts();
+  if (typeof markAllTabsDirty === 'function') markAllTabsDirty();
+  if (typeof renderTabIfNeeded === 'function') {
+    renderTabIfNeeded(typeof currentActiveTab === 'string' ? currentActiveTab : 'math');
+  } else {
+    populateSubjectFilter('math');
+    populateSubjectFilter('408');
+    if (typeof populatePoliticsSubjectFilter === 'function') populatePoliticsSubjectFilter();
+    renderRecords('math');
+    renderRecords('408');
+    if (typeof renderPolitics === 'function') renderPolitics();
+    renderTodos();
+    renderPapers();
+    renderScoreChart();
+    renderReadings();
+  }
 }
 
 // =========================================================================
@@ -39,6 +45,16 @@ window.addEventListener('keydown', (e) => {
     }
   }
   if (e.key === 'Escape') {
+    const mdPop = document.getElementById('mdEditorPopover');
+    if (mdPop && !mdPop.classList.contains('hidden')) {
+      if (typeof mdCloseToolbarPopover === 'function') mdCloseToolbarPopover();
+      return;
+    }
+    const fontPop = document.getElementById('fontPopover');
+    if (fontPop && !fontPop.classList.contains('hidden')) {
+      if (typeof closeFontPopover === 'function') closeFontPopover();
+      return;
+    }
     // 1. 优先关闭确认弹窗与图片全屏灯箱
     const cm = document.getElementById('confirmModal');
     if (cm && cm.classList.contains('open')) {
@@ -127,8 +143,8 @@ async function initApp() {
     await initReadingStore();
   }
 
-  // 3. 初始化界面与渲染
-  switchTab('math');
+  // 3. 初始化界面与渲染（先切到默认标签页再按需渲染当前可见页）
+  switchTab('math', { skipRender: true });
   updateSyncUI();
   await refreshSnapshotCount();
   renderAll();
